@@ -62,10 +62,16 @@ fm_herdr_cleanup_home_identity() {
   (cd "$FM_HOME" 2>/dev/null && pwd -P)
 }
 
+# A journal can only match when its single projection_id line carries the
+# title's token, because the expected label ends in exactly that token. One grep
+# narrows the journals to those before the per-journal parse, which costs dozens
+# of subprocesses per journal; retained journals of finished tasks accumulate,
+# and a full parse per workspace outgrew the session-start bound.
 fm_herdr_cleanup_journal_matches() { # <title> <session> <home-real>
-  local title=$1 session=$2 home_real=$3 journal id expected journal_home
+  local title=$1 session=$2 home_real=$3 journal id expected journal_home token
   [ -d "$STATE" ] && [ ! -L "$STATE" ] || return 1
-  for journal in "$STATE"/*"$FM_BACKEND_HERDR_PRESENTATION_JOURNAL_SUFFIX"; do
+  token=$(fm_herdr_cleanup_title_token "$title") || return 0
+  while IFS= read -r -d '' journal; do
     [ -f "$journal" ] && [ ! -L "$journal" ] || continue
     id=$(basename "$journal" "$FM_BACKEND_HERDR_PRESENTATION_JOURNAL_SUFFIX")
     fm_task_id_creation_valid "$id" || continue
@@ -80,7 +86,8 @@ fm_herdr_cleanup_journal_matches() { # <title> <session> <home-real>
       "$id" "$FM_BACKEND_HERDR_JOURNAL_PROJECTION_ID")
     [ "$expected" = "$title" ] || continue
     printf '%s\t%s\t%s\n' "$journal" "$id" "$FM_BACKEND_HERDR_JOURNAL_PROJECTION_ID"
-  done
+  done < <(grep -lZxF -- "projection_id=$token" \
+    "$STATE"/*"$FM_BACKEND_HERDR_PRESENTATION_JOURNAL_SUFFIX" 2>/dev/null)
 }
 
 fm_herdr_cleanup_unique_match() { # <title> <session> <home-real>

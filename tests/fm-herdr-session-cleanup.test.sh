@@ -282,6 +282,38 @@ reset_fixture; : > "$FIXTURE_DIR/race"; assert_preserved "revalidation race"
 reset_fixture; printf '%s\n' "$TAB" > "$FIXTURE_DIR/active-tab"; assert_preserved "active target"
 reset_fixture; : > "$FIXTURE_DIR/focus-refuse"; assert_preserved "focus refusal"
 
+# Retained journals of finished tasks accumulate, so a title's match must parse
+# only journals carrying its token while returning exactly what a full scan
+# would: decoys that merely mention the token elsewhere never match.
+reset_fixture; rm -f "$FM_STATE_OVERRIDE/$ID.herdr-presentation"; write_v2 "$FM_HOME" "$WS" "$TAB" "$PANE"
+for n in $(seq 1 40); do
+  write_v1 "old-$n" "$(printf 'Dcy%019d' "$n")"
+done
+write_v1 near-token "${TOKEN}x"
+printf 'version=1\ntask_id=mention\nprojection_id=%s\nnote=projection_id=%s\n' \
+  "$(printf 'Mnt%019d' 0)" "$TOKEN" > "$FM_STATE_OVERRIDE/mention.herdr-presentation"
+eval "fm_herdr_test_real_snapshot() $(declare -f fm_backend_herdr_projection_journal_snapshot | sed 1d)"
+SNAPSHOT_LOG="$TMP_ROOT/snapshots.log"; : > "$SNAPSHOT_LOG"
+fm_backend_herdr_projection_journal_snapshot() {
+  printf '%s\n' "$1" >> "$SNAPSHOT_LOG"
+  fm_herdr_test_real_snapshot "$@"
+}
+home_real=$(fm_herdr_cleanup_home_identity)
+matches=$(fm_herdr_cleanup_journal_matches "$TITLE" test "$home_real")
+[ "$matches" = "$FM_STATE_OVERRIDE/$ID.herdr-presentation"$'\t'"$ID"$'\t'"$TOKEN" ] \
+  || fail "token prefilter changed the journal match: $matches"
+[ "$(sort -u "$SNAPSHOT_LOG")" = "$FM_STATE_OVERRIDE/$ID.herdr-presentation" ] \
+  || fail "journal match parsed journals without the title's token: $(tr '\n' ' ' < "$SNAPSHOT_LOG")"
+[ -z "$(fm_herdr_cleanup_journal_matches "└ task · p:${TOKEN%?}Z" test "$home_real")" ] \
+  || fail "an unknown token matched a journal"
+fm_herdr_session_cleanup >/dev/null 2>&1
+[ ! -e "$FM_STATE_OVERRIDE/$ID.herdr-presentation" ] || fail "prefiltered cleanup kept the journal"
+[ "$(wc -l < "$CLOSE_LOG" | tr -d ' ')" = 1 ] || fail "prefiltered cleanup did not close exactly once"
+[ -e "$FM_STATE_OVERRIDE/old-1.herdr-presentation" ] && [ -e "$FM_STATE_OVERRIDE/mention.herdr-presentation" ] \
+  || fail "prefiltered cleanup touched a decoy journal"
+eval "fm_backend_herdr_projection_journal_snapshot() $(declare -f fm_herdr_test_real_snapshot | sed 1d)"
+pass "journal match parses only token-bearing journals and keeps the exact match among many decoys"
+
 INTEGRATION_ROOT="$TMP_ROOT/bootstrap-integration"
 mkdir -p "$INTEGRATION_ROOT/home/state" "$INTEGRATION_ROOT/home/data" "$INTEGRATION_ROOT/home/config"
 cp -R "$ROOT/bin" "$INTEGRATION_ROOT/bin"
