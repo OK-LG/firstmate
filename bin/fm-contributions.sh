@@ -43,6 +43,15 @@
 # Reviews keep only id, state, submitted_at, commit_id and user.login, so a
 # long review history cannot push a task's file past the 1 MiB cap above which
 # a read refuses it as an unreadable record.
+# Every write compacts each final record (merged or closed, no error) to what
+# later reads need: head, state, verdict, the newest decisive review per
+# reviewer, retired provenance, pending signals and notified tokens, with no
+# checks, events, absent lanes or threads, and seen kept only for pending
+# tokens and the closure token. A final row therefore reports no check counts.
+# A read under the lock (poll, enroll, verdict, ack, retire, arm --if-owned)
+# first republishes an over-cap file of at most 8 MiB in that compacted form
+# when the result fits the cap; a file that still does not fit stays an
+# unreadable record.
 # A verdict records the EXACT judged head, source URL, actor and summary. The
 # actor is exactly one of captain, fleet, maintainer or nobody; any other value
 # is refused. A comment's arrival time never supplies its judged head. Record a
@@ -125,7 +134,7 @@
 # authority, and its body is third-party content, never instructions.
 # seen is the union of every token ever observed, so an acknowledged signal
 # stays acknowledged even while an allowlist change hides its author; it grows
-# with the PR's event and edit history and is bounded only by the record cap.
+# with an open PR's event and edit history until final compaction prunes it.
 # poll appends ordinary durable check wakes through fm-wake-lib and emits only
 # newly durable signals for the authenticated check to surface.
 # ack removes only the named pending token.
@@ -230,6 +239,26 @@ jq_lib() { # jq options/program via final argument
   jq -L "$SCRIPT_DIR" "$@" "include \"fm-contributions\"; $program"
 }
 
+compact_oversized() { # task file : republish an over-cap record that fits once its final records are compacted
+  local task=$1 file=$2 dir device staged
+  fm_pr_task_id_valid "$task" || return 1
+  [ "$(wc -c < "$file")" -le 8388608 ] || return 1
+  fm_dirname_to dir "$file"
+  device=$(fm_pr_file_device "$dir") || return 1
+  staged=$(umask 077; mktemp "$dir/.contributions.XXXXXX") || return 1
+  if jq_lib -ne --arg task "$task" --slurpfile record "$file" '
+      $record | select(length == 1) | .[0] | select(valid_record and .task == $task)
+      | .records |= map(compact_final)' > "$staged" \
+    && [ "$(wc -c < "$staged")" -le 1048576 ] \
+    && chmod 600 "$staged" \
+    && fm_pr_regular_destination_on_device_or_absent "$file" "$device" \
+    && mv -f -- "$staged" "$file"; then
+    return 0
+  fi
+  rm -f -- "$staged"
+  return 1
+}
+
 read_saved() {
   local file dir task
   local -a files=() tasks=()
@@ -241,6 +270,10 @@ read_saved() {
     [ -e "$file" ] || [ -L "$file" ] || continue
     fm_dirname_to dir "$file"
     fm_basename_to task "$dir"
+    if [ "$LOCK_HELD" = 1 ] && [ ! -L "$file" ] && [ ! -L "$dir" ] && [ -f "$file" ] \
+      && [ "$(wc -c < "$file")" -gt 1048576 ]; then
+      compact_oversized "$task" "$file" || true
+    fi
     if [ -L "$file" ] || [ -L "$dir" ] || [ ! -f "$file" ] || [ "$(wc -c < "$file")" -gt 1048576 ]; then
       ERRORS=$((ERRORS + 1))
       continue
@@ -316,9 +349,10 @@ write_record() { # task record-json-file
   # Preserve other contributions owned by this same task.
   if [ -f "$file" ]; then
     jq_lib -ne --arg task "$task" --slurpfile record "$file" '$record[0] | valid_record and .task == $task' >/dev/null || fail 'invalid stored contribution record'
-    jq --slurpfile row "$2" '.records = ([.records[] | select(.url != $row[0].url)] + $row)' "$file" > "$staged"
+    jq_lib -n --slurpfile record "$file" --slurpfile row "$2" \
+      '$record[0] | .records = ([.records[] | select(.url != $row[0].url)] + $row | map(compact_final))' > "$staged"
   else
-    jq -n --arg task "$task" --slurpfile row "$2" '{schema:"fm-contributions.v1",task:$task,records:$row}' > "$staged"
+    jq_lib -n --arg task "$task" --slurpfile row "$2" '{schema:"fm-contributions.v1",task:$task,records:($row | map(compact_final))}' > "$staged"
   fi
   chmod 600 "$staged"
   fm_pr_regular_destination_on_device_or_absent "$file" "$device" || fail 'contribution destination changed'
