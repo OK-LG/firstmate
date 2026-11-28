@@ -2266,6 +2266,19 @@ fm_composer_blocking_dialog() {  # <screen> -> dialog name
   return 1
 }
 
+# fm_composer_exit_dialog_keys: for a dialog named by fm_composer_blocking_dialog
+# that an exit command opened, print "<stop-key> <cancel-key>": the key that
+# confirms its selected row and so stops the agent, then the key that closes it
+# and leaves the agent running. Returns 1 for any other name. The recognizer
+# above only matches the picker with Exit and stop tasks selected, so its Enter
+# stops the agent, and its footer names Esc as the cancel.
+fm_composer_exit_dialog_keys() {  # <dialog-name> -> "<stop-key> <cancel-key>"
+  case "${1-}" in
+    'Claude background-task exit picker') printf '%s' 'Enter Escape' ;;
+    *) return 1 ;;
+  esac
+}
+
 # A command substitution drops a shell variable, and every composer read runs
 # inside one. The name is therefore written to FM_COMPOSER_DIALOG_SINK when
 # that path is set. The classifier verdict is unchanged. When the sink is

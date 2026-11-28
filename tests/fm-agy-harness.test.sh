@@ -445,7 +445,10 @@ test_agy_trust_refuses_out_of_scope_paths() {
 # of where the turn runs);
 # FM_FAKE_AGY_RACE=1 models Herdr's native busy verdict rendering one capture
 # before the dialog paints; FM_FAKE_AGY_ANSWER=stuck models a dialog whose
-# answer never turns into a busy turn.
+# answer never turns into a busy turn. FM_FAKE_AGY_SETTLES=1 models a short
+# first turn the gate never sees busy: a trusted launch goes straight to the
+# idle row, appending FM_FAKE_AGY_STATUS_LINE (when set) to the task status
+# file the way the agent reports.
 make_agy_fakebin() {
   local dir=$1 fakebin
   fakebin=$(fm_fakebin "$dir")
@@ -465,6 +468,9 @@ fake_screen() {
     racing)
       printf 'esc to cancel                                Gemini 3.8 Flash · low\n'
       printf 'dialog\n' > "$FM_FAKE_AGY_STATE"
+      ;;
+    settled)
+      printf 'Done.\n\n? for shortcuts                              Gemini 3.8 Flash · low\n'
       ;;
     *)
       printf 'shell starting\n$ \n'
@@ -519,7 +525,11 @@ case "${1:-}" in
       *' Enter '*)
         case "$state" in
           launched)
-            if fake_path_trusted; then
+            if fake_path_trusted && [ "${FM_FAKE_AGY_SETTLES:-0}" = 1 ]; then
+              printf 'settled\n' > "$FM_FAKE_AGY_STATE"
+              [ -z "${FM_FAKE_AGY_STATUS_LINE:-}" ] \
+                || printf '%s\n' "$FM_FAKE_AGY_STATUS_LINE" >> "$FM_FAKE_AGY_STATUS_FILE"
+            elif fake_path_trusted; then
               printf 'busy\n' > "$FM_FAKE_AGY_STATE"
             elif [ "${FM_FAKE_AGY_RACE:-0}" = 1 ]; then
               printf 'racing\n' > "$FM_FAKE_AGY_STATE"
@@ -620,6 +630,9 @@ run_agy_spawn() {
     FM_FAKE_AGY_ASSUME_TRUSTED="${FM_FAKE_AGY_ASSUME_TRUSTED:-0}" \
     FM_FAKE_AGY_RACE="${FM_FAKE_AGY_RACE:-0}" \
     FM_FAKE_AGY_ANSWER="${FM_FAKE_AGY_ANSWER:-works}" \
+    FM_FAKE_AGY_SETTLES="${FM_FAKE_AGY_SETTLES:-0}" \
+    FM_FAKE_AGY_STATUS_LINE="${FM_FAKE_AGY_STATUS_LINE:-}" \
+    FM_FAKE_AGY_STATUS_FILE="$home/state/$id.status" \
     FM_AGY_READY_POLLS=4 FM_AGY_POLL_INTERVAL=0 FM_AGY_MODELS_TIMEOUT=${FM_AGY_MODELS_TIMEOUT:-1} \
     PATH="$fakebin:$BASE_PATH" \
     "$SPAWN" "$id" "$proj" --harness agy --mode no-mistakes --yolo off "$@" 2>&1
@@ -848,6 +861,48 @@ test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn() {
   pass "fm-spawn: an agy dialog that never turns busy fails the spawn and closes the endpoint"
 }
 
+# A short first turn can start and settle between two polls, so the gate
+# never sees the busy row. The agent's own status line, appended after the
+# launch, is the independent proof that it read its brief.
+test_agy_status_line_after_launch_proves_a_missed_busy_turn() {
+  local id rec out rc
+  id="agy-settled-z14-$$"
+  rec=$(make_agy_spawn_case settled "$id")
+  read_agy_spawn_record "$rec"
+  printf 'paused [at=1]: the previous agent reported this before the launch\n' > "$HOME_DIR/state/$id.status"
+  out=$(FM_FAKE_AGY_SETTLES=1 FM_FAKE_AGY_STATUS_LINE='paused [at=2]: relaunched, state rebuilt' \
+    run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --model gemini-3.8-flash-low)
+  rc=$?
+  expect_code 0 "$rc" "a status line after launch should prove the agent started"$'\n'"$out"
+  [ "$(cat "$CASE_DIR/agy.state")" = settled ] \
+    || fail "the case must never show the busy row (state: $(cat "$CASE_DIR/agy.state"))"
+  assert_contains "$out" "spawned $id harness=agy" "agy spawn did not report success"
+  assert_not_contains "$(cat "$CASE_DIR/tmux-calls.log")" "kill-window" \
+    "a started agy agent must keep its endpoint"
+  assert_no_grep 'failed:' "$HOME_DIR/state/$id.status" "a started agy agent must not be recorded as failed"
+  pass "fm-spawn: agy accepts the agent's own status line when its busy turn was missed"
+}
+
+# A status line that was already there before the launch proves nothing, so a
+# launch that never starts still fails and closes its endpoint.
+test_agy_status_line_from_before_the_launch_is_no_proof() {
+  local id rec out rc
+  id="agy-oldstatus-z15-$$"
+  rec=$(make_agy_spawn_case oldstatus "$id")
+  read_agy_spawn_record "$rec"
+  printf 'paused [at=1]: the previous agent reported this before the launch\n' > "$HOME_DIR/state/$id.status"
+  rc=0
+  out=$(FM_FAKE_AGY_SETTLES=1 run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" \
+    "$FAKEBIN_DIR" "$id" --model gemini-3.8-flash-low) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a launch with no busy turn and no new status line must fail"
+  assert_contains "$out" "did not start processing its brief in the pre-trusted worktree" \
+    "the failure should name the unconfirmed start"
+  assert_contains "$(cat "$CASE_DIR/tmux-calls.log")" "kill-window" \
+    "a failed agy readiness gate left its launched endpoint running"
+  pass "fm-spawn: agy ignores a status line written before the launch"
+}
+
 test_agy_missing_binary_refuses_before_pane_creation() {
   local id rec out rc
   id="agy-missing-z5-$$"
@@ -941,6 +996,8 @@ test_agy_dialog_despite_registration_is_answered_once
 test_agy_unregistered_path_ignores_busy_until_the_dialog_is_answered
 test_agy_unregistered_path_without_a_dialog_fails_the_spawn
 test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn
+test_agy_status_line_after_launch_proves_a_missed_busy_turn
+test_agy_status_line_from_before_the_launch_is_no_proof
 test_agy_missing_binary_refuses_before_pane_creation
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring

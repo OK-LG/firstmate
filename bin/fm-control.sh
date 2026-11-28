@@ -103,7 +103,9 @@
 #              secondmate reconciles its own home's records at startup, so its
 #              standing charter is never rewritten.
 #              Records a durable checkpoint and that note, exits the old agent,
-#              then delegates the launch to its single owner,
+#              confirming a recognized exit dialog's stop row where `exit`
+#              refuses (a rollback while the old agent still runs cancels a
+#              dialog left open), then delegates the launch to its single owner,
 #              bin/fm-spawn.sh --relaunch. A failure before publication keeps
 #              the prior durable record in place and reports the concrete
 #              state; it never leaves a half-transitioned task claiming to be
@@ -223,6 +225,9 @@ CONTROL_LOCK=
 CONTROL_LOCK_HELD=0
 RELAUNCH_ACTIVE=0
 RELAUNCH_PHASE=start
+# Set only by relaunch: its stop step answers an exit dialog's stop row
+# (stop_through_exit_dialog) where a plain exit refuses.
+EXIT_STOPS_THROUGH_DIALOG=0
 
 control_cleanup() {
   local status=$?
@@ -449,9 +454,56 @@ require_state_verified_backend() {  # <verb>
 
 # refuse_blocking_prompt: the screen is a dialog a confirming Enter would
 # answer. Name it and stop. Do not type Escape or an option: both dismiss
-# or choose.
+# or choose. Only relaunch answers or cancels one, through the two helpers
+# below, because it alone has decided the agent's fate.
 refuse_blocking_prompt() {  # <dialog-name>
   die "task $ID is blocked on a prompt: $1. Refusing to type Enter into it."
+}
+
+# The exit dialog on screen right now, as "<name>\t<stop-key> <cancel-key>",
+# or nothing. Read fresh so a key is only ever sent to a dialog still showing.
+visible_exit_dialog() {
+  local screen name keys
+  # The capture below loads the backend's libraries only inside its own
+  # command substitution, so load them here for the dialog recognizer.
+  fm_backend_source "$BACKEND" || return 1
+  screen=$(fm_backend_visible_capture "$BACKEND" "$T" "$LABEL" 2>/dev/null) || return 1
+  name=$(fm_composer_blocking_dialog "$screen") || return 1
+  keys=$(fm_composer_exit_dialog_keys "$name") || return 1
+  printf '%s\t%s' "$name" "$keys"
+}
+
+# stop_through_exit_dialog <dialog-name>: the exit command opened a dialog that
+# asks whether to stop. A relaunch has already decided to stop this agent, so
+# it confirms the dialog's stop row and returns once the agent is gone. Every
+# other caller, and any dialog without a recorded stop key, refuses as before.
+# A relaunch that still fails leaves the dialog to relaunch_rollback, which
+# cancels it so the old agent keeps working.
+stop_through_exit_dialog() {  # <dialog-name>
+  local found stop
+  [ "$EXIT_STOPS_THROUGH_DIALOG" = 1 ] || refuse_blocking_prompt "$1"
+  found=$(visible_exit_dialog) || refuse_blocking_prompt "$1"
+  stop=${found#*$'\t'}
+  stop=${stop%% *}
+  fm_backend_send_key "$BACKEND" "$T" "$stop" "$LABEL" \
+    || die "task $ID shows the ${found%%$'\t'*}, and the $stop that answers it could not be sent"
+  wait_agent_state "$EXIT_WAIT" dead >/dev/null \
+    || die "task $ID did not stop within ${EXIT_WAIT}s after its ${found%%$'\t'*} was answered with $stop"
+}
+
+# cancel_exit_dialog: close an exit dialog left on screen so the agent keeps
+# working. Prints what it found and did: none, cancelled, or still-open.
+cancel_exit_dialog() {
+  local found cancel i=0
+  found=$(visible_exit_dialog) || { printf none; return 0; }
+  cancel=${found##* }
+  fm_backend_send_key "$BACKEND" "$T" "$cancel" "$LABEL" 2>/dev/null || { printf still-open; return 0; }
+  while visible_exit_dialog >/dev/null; do
+    i=$((i + 1))
+    [ "$i" -lt 10 ] || { printf still-open; return 0; }
+    sleep "$POLL"
+  done
+  printf cancelled
 }
 
 # rendered_matches <ere>: whether any row of the visible viewport matches.
@@ -790,7 +842,10 @@ do_exit() {
   # rather than a function that subshell sourced.
   if [ -s "${FM_COMPOSER_DIALOG_SINK:-}" ]; then
     dialog=$(cat "$FM_COMPOSER_DIALOG_SINK")
-    refuse_blocking_prompt "$dialog"
+    stop_through_exit_dialog "$dialog"
+    retire_busy_incarnation
+    printf 'stopped'
+    return 0
   fi
   case "$composer_state" in
     empty) ;;
@@ -834,7 +889,7 @@ do_exit() {
       if [ -s "${FM_COMPOSER_DIALOG_SINK:-}" ]; then
         dialog=$(cat "$FM_COMPOSER_DIALOG_SINK")
         if [ "$(agent_state)" != dead ]; then
-          refuse_blocking_prompt "$dialog"
+          stop_through_exit_dialog "$dialog"
         fi
       fi
       ;;
@@ -846,7 +901,10 @@ do_exit() {
     : > "$FM_COMPOSER_DIALOG_SINK" || true
     fm_backend_composer_state "$BACKEND" "$T" "$LABEL" >/dev/null 2>&1 || true
     if [ -s "$FM_COMPOSER_DIALOG_SINK" ]; then
-      refuse_blocking_prompt "$(cat "$FM_COMPOSER_DIALOG_SINK")"
+      stop_through_exit_dialog "$(cat "$FM_COMPOSER_DIALOG_SINK")"
+      retire_busy_incarnation
+      printf 'stopped'
+      return 0
     fi
     die "exit-delivered $ID interrupt=$interrupt_result exit-command=delivered agent-state=$state exit=unconfirmed; the agent did not stop within ${EXIT_WAIT}s"
   }
@@ -915,7 +973,7 @@ journal_write() {  # <phase> [extra-line]...
 }
 
 relaunch_rollback() {
-  local state
+  local state dialog
   [ "$RELAUNCH_ACTIVE" = 1 ] || return 0
   [ "$RELAUNCH_PHASE" != complete ] || return 0
   RELAUNCH_ACTIVE=0
@@ -936,8 +994,21 @@ relaunch_rollback() {
           if [ -n "$RELAUNCH_BRIEF" ] && [ -f "$BRIEF_PRIOR" ]; then
             cp -p "$BRIEF_PRIOR" "$RELAUNCH_BRIEF" 2>/dev/null || true
           fi
-          journal_write "failed:$RELAUNCH_PHASE" "rollback=instructions-restored-agent-alive" || true
-          echo "error: relaunch of $ID failed while stopping the old agent, which is still running; its original instructions were restored" >&2
+          # The stop step may have left an exit dialog open. The old agent keeps
+          # this task, so close the dialog rather than leave it parked there.
+          dialog=$(cancel_exit_dialog 2>/dev/null || printf still-open)
+          journal_write "failed:$RELAUNCH_PHASE" "rollback=instructions-restored-agent-alive" "exit_dialog=$dialog" || true
+          case "$dialog" in
+            cancelled)
+              echo "error: relaunch of $ID failed while stopping the old agent, which is still running; its exit dialog was cancelled so it keeps working, and its original instructions were restored" >&2
+              ;;
+            still-open)
+              echo "error: relaunch of $ID failed while stopping the old agent, which is still running but still shows its exit dialog; cancel that dialog with Esc so it keeps working. Its original instructions were restored" >&2
+              ;;
+            *)
+              echo "error: relaunch of $ID failed while stopping the old agent, which is still running; its original instructions were restored" >&2
+              ;;
+          esac
           ;;
         dead)
           journal_write "failed:$RELAUNCH_PHASE" "rollback=prior-record-kept-agent-dead" || true
@@ -1257,6 +1328,7 @@ do_relaunch() {
   journal_write noted "${CHECKPOINT_LINES[@]}" "$note_line"
 
   journal_write stopping "${CHECKPOINT_LINES[@]}" "$note_line"
+  EXIT_STOPS_THROUGH_DIALOG=1
   exit_result=$(do_exit)
   journal_write exited "${CHECKPOINT_LINES[@]}" "$note_line" "exit_result=$exit_result"
 

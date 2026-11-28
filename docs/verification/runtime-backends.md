@@ -1747,6 +1747,21 @@ A second mate stays off that path, and a finished worker in away mode is handled
 That watcher and away-daemon reporting is covered by fakes in `tests/fm-watch-triage.test.sh` and `tests/fm-daemon.test.sh`, not by a live measurement.
 No recorded screen was available for a model-downgrade confirmation, an MCP approval, or a Claude exit confirmation other than this picker, so those dialogs are not covered.
 Refusing an Enter that would confirm a dialog restores an existing safety path, so it is not gated behind a flag.
+`relaunch` is the one exception: it has already decided to stop the agent, so its stop step sends the picker's stop key and its rollback sends the cancel key, both named by `fm_composer_exit_dialog_keys`.
+
+Measured 2026-11-28 against Claude Code 2.1.332 on a private tmux socket.
+That release renders `The following will stop when you exit:` and the task list between the heading and the selected row, and the recognizer still matches it.
+Esc closed the picker, the agent stayed running, and its background shell kept running.
+Enter on the selected `❯ 1. Exit and stop tasks` row exited the agent and stopped its background shell.
+The opt-in live guard refreshes this record:
+
+```sh
+FM_CLAUDE_EXIT_PICKER_LIVE=1 tests/fm-claude-exit-picker-live-e2e.test.sh
+```
+
+```text
+ok - Claude 2.1.332 (Claude Code): the exit picker is recognized, Escape cancels it with the agent kept, and Enter exits the agent and stops its shell
+```
 
 ### Prune and respawn
 
