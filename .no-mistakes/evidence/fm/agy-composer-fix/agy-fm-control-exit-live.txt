@@ -1,0 +1,92 @@
+=== base 4e512e44: fm-control.sh agyw exit (idle agy, empty composer, 7 background tasks)
+$ FM_HOME=$LAB bin/fm-control.sh agyw exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+error: task agyw's composer state is 'unknown', not proven empty; refusing to type the /quit exit command because it could concatenate onto existing text. Clear the composer, then retry 'exit'
+exit status: 1
+
+=== this branch 55c55eb5: fm-control.sh agyw relaunch --harness claude (same idle agy, same 7 background tasks)
+$ FM_HOME=$LAB bin/fm-control.sh agyw relaunch --harness claude --note "lab: migrate agy worker to claude"
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+error: task agyw has no instructions at /tmp/fm-lab.xwQGcX/data/agyw/brief.md; refusing to relaunch a worker with nothing to work from
+exit status: 1
+
+=== this branch 55c55eb5: fm-control.sh agyw relaunch --harness claude (same idle agy, same 7 background tasks; lab worktree is a git repo, brief present)
+$ FM_HOME=$LAB bin/fm-control.sh agyw relaunch --harness claude --note "lab: migrate agy worker to claude"
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+/root/.no-mistakes/worktrees/7f0ec18181b6/01M8TYV3GX678Y38ZS9GEMNWYS/bin/fm-spawn.sh: line 4247: cd: agylab: No such file or directory
+error: the replacement agent for agyw could not be launched on claude
+error: agyw's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /tmp/agy-lab-cwd
+exit status: 1
+
+=== this branch 55c55eb5, retry with project=/tmp/agy-lab-cwd: agy restarted idle with 1 background task
+pane bottom before relaunch:
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:46:41] ! sleep 1200 running
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                               Gemini 4 Neon · high · 1 task(s) · /tasks
+$ FM_HOME=$LAB bin/fm-control.sh agyw relaunch --harness claude --note "lab: migrate agy worker to claude"
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: task agyw's recorded worktree '/tmp/agy-lab-cwd' is the primary home or checkout (the recorded project repository's primary checkout), not an isolated task worktree; refusing to relaunch a worker there
+error: the replacement agent for agyw could not be launched on claude
+error: agyw's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /tmp/agy-lab-cwd
+exit status: 1
+
+=== this branch 55c55eb5, retry with a linked worktree /tmp/agy-lab-wt: agy idle with 1 background task
+pane bottom before relaunch:
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:47:25] ! sleep 1500 running
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                               Gemini 4 Neon · high · 1 task(s) · /tasks
+$ FM_HOME=$LAB bin/fm-control.sh agyw relaunch --harness claude --note "lab: migrate agy worker to claude"
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: /tmp/fm-lab.xwQGcX/data/agyw/brief.md must contain nonempty ## Captain's intent and ## Firstmate spec subsections (or a nonempty legacy # Task body) before spawn
+error: the replacement agent for agyw could not be launched on claude
+error: agyw's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /tmp/agy-lab-wt
+exit status: 1
+
+=== this branch 55c55eb5, retry with a valid brief: agy idle with 1 background task
+pane bottom before relaunch:
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:47:55] ! sleep 1600 running
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                               Gemini 4 Neon · high · 1 task(s) · /tasks
+$ FM_HOME=$LAB bin/fm-control.sh agyw relaunch --harness claude --note "lab: migrate agy worker to claude"
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.xwQGcX
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+warning: /tmp/fm-lab.xwQGcX/data/agyw/launch-brief.md records no ship branch; defaulting to legacy branch fm/agyw
+warning: /tmp/fm-lab.xwQGcX/data/agyw/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode  - confirm its definition of done matches
+notice: agyw ships mode= while the standing posture for agy-lab-proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+relaunched agyw harness=claude from=agy model=default effort=default backend=herdr endpoint=fm-lab-agycomp-1606377-2735:w1:p1 worktree=/tmp/agy-lab-wt
+exit status: 0
+
+=== after relaunch: same Herdr pane w1:p1
+$ herdr agent get w1:p1 -> {"agent":"claude","agent_status":"blocked"}
+$ grep harness state/agyw.meta -> harness=claude
+pane bottom:
+|  Adding a new directory:
+|  /tmp/fm-lab.xwQGcX/state/operational-inbox
+|  This session hasn't worked here before. Is this a directory you created or one you trust?
+|  Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run
+|  commands, and so can the git settings of its repository. Your answer holds for this session. Starting Claude Code in
+|  this directory and trusting it there lasts, and covers its whole repository or everything below it.
+|  Security guide
+|  ❯ No, exit
+|    Yes, add it
+|  Enter to confirm · Esc to cancel
+

@@ -1,0 +1,190 @@
+=== S1 idle agy, empty composer (2026-12-02T16:43:04Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+|       ▄▀▀▄        Antigravity CLI 1.5.22
+|      ▀▀▀▀▀▀       <redacted-account> (Google AI Ultra)
+|     ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+|    ▄▀▀    ▀▀▄     /tmp/agy-lab-cwd
+|   ▄▀▀      ▀▀▄
+|  ┃ Introducing Gemini 4 Neon
+|  ┃ Our best balance of intelligence, cost, and latency. Get building today with Neon.
+|  ┃ esc to dismiss
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                                                    Gemini 4 Neon · high
+composer state, this branch (55c55eb5): empty
+composer state, base       (4e512e44): unknown
+
+=== S2 typed short draft (2026-12-02T16:43:09Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+|       ▄▀▀▄        Antigravity CLI 1.5.22
+|      ▀▀▀▀▀▀       <redacted-account> (Google AI Ultra)
+|     ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+|    ▄▀▀    ▀▀▄     /tmp/agy-lab-cwd
+|   ▄▀▀      ▀▀▄
+|  ┃ Introducing Gemini 4 Neon
+|  ┃ Our best balance of intelligence, cost, and latency. Get building today with Neon.
+|  ┃ esc to dismiss
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| > hello there
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|                                                                                                    Gemini 4 Neon · high
+composer state, this branch (55c55eb5): pending
+composer state, base       (4e512e44): unknown
+
+=== S3 wrapped long draft (2026-12-02T16:43:11Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+|      ▀▀▀▀▀▀       <redacted-account> (Google AI Ultra)
+|     ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+|    ▄▀▀    ▀▀▄     /tmp/agy-lab-cwd
+|   ▄▀▀      ▀▀▄
+|  ┃ Introducing Gemini 4 Neon
+|  ┃ Our best balance of intelligence, cost, and latency. Get building today with Neon.
+|  ┃ esc to dismiss
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| > hello there and then please continue with a very long draft that must wrap across more than one row of the composer
+|   because it is long, longer than the terminal width of the pane
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|                                                                                                    Gemini 4 Neon · high
+composer state, this branch (55c55eb5): pending
+composer state, base       (4e512e44): unknown
+
+=== S4 adversarial: plain bash pane drawing a '>' row between two rules (no agy) (2026-12-02T16:43:28Z)
+$ herdr agent get w2:p1  -> 
+$ herdr pane read w2:p1 --source visible (bottom 12 non-blank rows)
+| ────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts
+composer state, this branch (55c55eb5): unknown
+composer state, base       (4e512e44): unknown
+
+=== S5 working agy (turn in progress) (2026-12-02T16:43:35Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"working"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+|      ▀▀▀▀▀▀       <redacted-account> (Google AI Ultra)
+|     ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+|    ▄▀▀    ▀▀▄     /tmp/agy-lab-cwd
+|   ▄▀▀      ▀▀▄
+| ────────────────────────────────────────────────────────────
+| > Start three background tasks that each run the shell command "sleep 1800" in the background (do not wait for them),
+|   then reply with only the word OK.
+| ⢿  Generating...
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| esc to cancel                                                                                      Gemini 4 Neon · high
+composer state, this branch (55c55eb5): unknown
+composer state, base       (4e512e44): unknown
+
+=== S6 idle agy after a failed turn (quota error above the composer) (2026-12-02T16:43:42Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+|     ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+|    ▄▀▀    ▀▀▄     /tmp/agy-lab-cwd
+|   ▄▀▀      ▀▀▄
+| ────────────────────────────────────────────────────────────
+| > Start three background tasks that each run the shell command "sleep 1800" in the background (do not wait for them),
+|   then reply with only the word OK.
+| ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 133h20m17s.
+| Error ID: f3aca042-4e2b-4398-9954-8598741b599f-1
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                                                    Gemini 4 Neon · high
+composer state, this branch (55c55eb5): empty
+composer state, base       (4e512e44): unknown
+
+=== S7 working agy running a bash-mode command, empty composer (2026-12-02T16:44:34Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"working"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+| ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 133h20m17s.
+| Error ID: f3aca042-4e2b-4398-9954-8598741b599f-1
+| ────────────────────────────────────────────────────────────
+| > /schedule
+| ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 133h19m35s.
+| Error ID: f3aca042-4e2b-4398-9954-8598741b599f-3
+| ● ! sleep 900
+| ⡿  Generating...
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| esc to cancel                                                                                      Gemini 4 Neon · high
+composer state, this branch (55c55eb5): unknown
+composer state, base       (4e512e44): unknown
+
+=== S8 idle agy with a one-task background panel below the composer (2026-12-02T16:44:47Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+| Error ID: f3aca042-4e2b-4398-9954-8598741b599f-1
+| ────────────────────────────────────────────────────────────
+| > /schedule
+| ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 133h19m35s.
+| Error ID: f3aca042-4e2b-4398-9954-8598741b599f-3
+| ○ ! sleep 900 (run in background)
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:44:28] ! sleep 900 running
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                               Gemini 4 Neon · high · 1 task(s) · /tasks
+composer state, this branch (55c55eb5): empty
+composer state, base       (4e512e44): unknown
+
+=== S9 idle agy with a seven-task panel and a 'more' row (2026-12-02T16:45:20Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+| ● ! sleep 906 (run in background)
+| ○ ! sleep 907 (run in background)
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| >
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:45:10] ! sleep 907 running
+|   ● [16:45:05] ! sleep 906 running
+|   ● [16:45:01] ! sleep 905 running
+|   ● [16:44:56] ! sleep 904 running
+|   ↓ 3 more
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| ? for shortcuts                                                               Gemini 4 Neon · high · 7 task(s) · /tasks
+composer state, this branch (55c55eb5): empty
+composer state, base       (4e512e44): unknown
+
+=== S10 typed draft above the task panel (2026-12-02T16:45:22Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+| ● ! sleep 906 (run in background)
+| ○ ! sleep 907 (run in background)
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| > hello there
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:45:10] ! sleep 907 running
+|   ● [16:45:05] ! sleep 906 running
+|   ● [16:45:01] ! sleep 905 running
+|   ● [16:44:56] ! sleep 904 running
+|   ↓ 3 more
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|                                                                               Gemini 4 Neon · high · 7 task(s) · /tasks
+composer state, this branch (55c55eb5): pending
+composer state, base       (4e512e44): unknown
+
+=== S11 wrapped draft above the task panel (2026-12-02T16:45:25Z)
+$ herdr agent get w1:p1  -> {"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom 12 non-blank rows)
+| ○ ! sleep 907 (run in background)
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+| > hello there and then please continue with a very long draft that must wrap across more than one row of the composer
+|   because it is long
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|   ● [16:45:10] ! sleep 907 running
+|   ● [16:45:05] ! sleep 906 running
+|   ● [16:45:01] ! sleep 905 running
+|   ● [16:44:56] ! sleep 904 running
+|   ↓ 3 more
+| ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+|                                                                               Gemini 4 Neon · high · 7 task(s) · /tasks
+composer state, this branch (55c55eb5): pending
+composer state, base       (4e512e44): unknown
+
