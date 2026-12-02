@@ -853,6 +853,52 @@ test_matrix_pi_dollar_status_footer_is_empty() {
   pass "matrix: a dollar-first pi status footer reads empty; dead shells still refuse"
 }
 
+test_matrix_agy_separated_glyph_row() {
+  # agy (Antigravity CLI) draws its composer as a `>` row between two solid
+  # rules, with `? for shortcuts` and a dim model cell below; an idle worker
+  # with a scheduled timer also shows a timer row under the closing rule. The
+  # styling below is the real Herdr ANSI capture (palette 8 rules, palette 12
+  # glyph, dim model cell) of an idle agy worker after an interrupt, rows cut
+  # to fit. `>` is a shell glyph, so only an agy identity proves this pair.
+  local rule glyph footer timer transcript idle timed typed wrapped
+  local agy_idle agy_working agy_blocked none caps_plain_id
+  rule=$(printf '─%.0s' $(seq 1 60))
+  rule="${ESC}[0m${ESC}[38;5;8m${rule}${ESC}[0m"
+  glyph="${ESC}[0m${ESC}[38;5;12m>${ESC}[0m"
+  footer="${ESC}[0m${ESC}[38;5;8m? for shortcuts${ESC}[0m                                ${ESC}[2mGemini 4 Neon · high${ESC}[0m"
+  timer='  ● [07:24:15] 30m timer running'
+  transcript=$'● Ran 2 commands (+1 · git -C /tmp/work show b0952f7558 -- api.d.ts)\n● Explored 1 file (builder.ts) (ctrl+o to expand)\n  ⎿  Interrupted · What should Antigravity CLI do instead?'
+  agy_idle=$(printf 'agy\tidle'); agy_working=$(printf 'agy\tworking')
+  agy_blocked=$(printf 'agy\tblocked'); none=$(printf 'zsh\t')
+  caps_plain_id=$'styled=0\ncursor=0\nidentity=1\nrows=20'
+  idle="$transcript"$'\n'"$rule"$'\n'"$glyph"$'\n'"$rule"$'\n'"$footer"
+  timed="$transcript"$'\n'"$rule"$'\n'"$glyph"$'\n'"$rule"$'\n'"$timer"$'\n'"$footer"
+  typed="$transcript"$'\n'"$rule"$'\n'"$glyph hello there"$'\n'"$rule"$'\n'"$footer"
+  wrapped="$transcript"$'\n'"$rule"$'\n'"$glyph please run the suite and then"$'\n'"  continue with the docs"$'\n'"$rule"
+
+  assert_screen "idle agy after an interrupt on herdr" empty "$CAPS_STYLED" "$idle" '' "$agy_idle"
+  assert_screen "idle agy with a timer row on herdr" empty "$CAPS_STYLED" "$timed" '' "$agy_idle"
+  assert_screen "idle agy on a plain herdr capture" empty "$caps_plain_id" "$idle" '' "$agy_idle"
+  assert_screen "typed agy draft on herdr" pending "$CAPS_STYLED" "$typed" '' "$agy_idle"
+  assert_screen "typed agy draft while working" pending "$CAPS_STYLED" "$typed" '' "$agy_working"
+  assert_screen "wrapped agy draft on herdr" pending "$CAPS_STYLED" "$wrapped" '' "$agy_idle"
+
+  # The idle shape is proven only by identity plus structure.
+  [ "$(fm_composer_classify_screen "$CAPS_STYLED" "$idle")" = need-identity ] \
+    || fail "an idle agy pair must request the lazy identity probe"
+  assert_screen "agy pair without identity capability" unknown "$CAPS_STYLED_NOID" "$idle"
+  assert_screen "agy pair with an absent identity probe" unknown "$CAPS_STYLED" "$idle" '' probe-absent
+  assert_screen "a shell \`>\` between rules is not an agy composer" unknown "$CAPS_STYLED" "$idle" '' "$none"
+  assert_screen "a working agy cannot prove an empty composer" unknown "$CAPS_STYLED" "$idle" '' "$agy_working"
+  assert_screen "a blocked agy cannot prove an empty composer" unknown "$CAPS_STYLED" "$timed" '' "$agy_blocked"
+  # Without the `>` glyph row the pair is not agy's composer shape.
+  assert_screen "agy identity over a blank pair" unknown "$CAPS_STYLED" \
+    "$transcript"$'\n'"$rule"$'\n\n'"$rule"$'\n'"$footer" '' "$agy_idle"
+  assert_screen "agy identity over unglyphed text" unknown "$CAPS_STYLED" \
+    "$transcript"$'\n'"$rule"$'\nhello there\n'"$rule"$'\n'"$footer" '' "$agy_idle"
+  pass "matrix: agy's \`>\` row between rules reads empty or pending only with an agy identity"
+}
+
 test_matrix_opencode_leftbar_signals() {
   # Real idle opencode: `┃`-prefixed rows holding an "Ask anything" hint,
   # blanks, and a Build-mode footer. Two independent idle signals: the shared
@@ -1726,6 +1772,7 @@ test_matrix_omp_status_row_bounds_bare_composer
 test_matrix_codex_idle_starfield_furniture
 test_matrix_pi_separated_needs_identity
 test_matrix_pi_dollar_status_footer_is_empty
+test_matrix_agy_separated_glyph_row
 test_matrix_opencode_leftbar_signals
 test_matrix_opencode_leftbar_cwd_furniture
 test_matrix_opencode_leftbar_abs_cwd_furniture
