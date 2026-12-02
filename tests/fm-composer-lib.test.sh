@@ -899,6 +899,43 @@ test_matrix_agy_separated_glyph_row() {
   pass "matrix: agy's \`>\` row between rules reads empty or pending only with an agy identity"
 }
 
+test_matrix_agy_task_panel_below_composer() {
+  # With background tasks running, agy draws a task panel in a second rule
+  # pair under the composer: up to five task rows, a `↓ <n> more` row when
+  # more exist, then a third rule above `? for shortcuts`. Both panels below
+  # are real Herdr captures of idle agy workers, paths shortened.
+  local rule footer above three five typed wrapped foreign blank_panel agy_idle agy_working none
+  rule=$(printf '─%.0s' $(seq 1 60))
+  rule="${ESC}[0m${ESC}[38;5;8m${rule}${ESC}[0m"
+  footer="${ESC}[0m${ESC}[38;5;8m? for shortcuts${ESC}[0m"
+  above=$'⚠  Individual quota reached. Please upgrade your subscription to increase your limits.\nError ID: 6b7dfba6-43c6-424f-8686-6cbfcab03dd7-8991\n'
+  agy_idle=$(printf 'agy\tidle'); agy_working=$(printf 'agy\tworking'); none=$(printf 'zsh\t')
+  three="  ● [08:15:06] /tmp/data/tools-put-watch.sh 2026-12-02T23:59:00Z 300 running"$'\n'"  ● [08:10:15] 58m 20s timer running"$'\n'"  ● [07:43:15] /tmp/data/board-watch.sh 2026-12-02T23:59:00Z 60 running"
+  five=$'  ● [02:06:30] cron (0 7 3 12 *) running\n  ● [18:05:51] cron (0 9 3 12 *) running\n  ● [18:05:51] cron (0 9 2 12 *) running\n  ● [08:49:30] cron (10 9 8 12 *) running\n  ● [06:22:36] cron (daily at 08:20) running\n  ↓ 33 more'
+
+  assert_screen "idle agy over a three-task panel" empty "$CAPS_STYLED" \
+    "$above$rule"$'\n>\n'"$rule"$'\n'"$three"$'\n'"$rule"$'\n'"$footer" '' "$agy_idle"
+  assert_screen "idle agy over a five-task panel with a more row" empty "$CAPS_STYLED" \
+    "$above$rule"$'\n>\n'"$rule"$'\n'"$five"$'\n'"$rule"$'\n'"$footer" '' "$agy_idle"
+  typed="$above$rule"$'\n> hello there\n'"$rule"$'\n'"$five"$'\n'"$rule"$'\n'"$footer"
+  assert_screen "typed agy draft over a task panel" pending "$CAPS_STYLED" "$typed" '' "$agy_idle"
+  wrapped="$above$rule"$'\n> please run the suite and then\n  continue with the docs\n'"$rule"$'\n'"$three"$'\n'"$rule"
+  assert_screen "wrapped agy draft over a task panel" pending "$CAPS_STYLED" "$wrapped" '' "$agy_idle"
+
+  # The step over the panel keeps every refusal.
+  assert_screen "task panel under a non-agy identity" unknown "$CAPS_STYLED" \
+    "$above$rule"$'\n>\n'"$rule"$'\n'"$five"$'\n'"$rule"$'\n'"$footer" '' "$none"
+  assert_screen "working agy over a task panel" unknown "$CAPS_STYLED" \
+    "$above$rule"$'\n>\n'"$rule"$'\n'"$three"$'\n'"$rule"$'\n'"$footer" '' "$agy_working"
+  foreign="$above$rule"$'\n>\n'"$rule"$'\n'"  ● [08:15:06] build running"$'\nsomething else\n'"$rule"$'\n'"$footer"
+  assert_screen "a panel row that is not a task row" unknown "$CAPS_STYLED" "$foreign" '' "$agy_idle"
+  blank_panel="$above"$'transcript row\n'"$rule"$'\n'"$five"$'\n'"$rule"$'\n'"$footer"
+  assert_screen "a task panel with no composer pair above it" unknown "$CAPS_STYLED" "$blank_panel" '' "$agy_idle"
+  assert_screen "a task panel over a pair without the glyph row" unknown "$CAPS_STYLED" \
+    "$above$rule"$'\n\n'"$rule"$'\n'"$three"$'\n'"$rule"$'\n'"$footer" '' "$agy_idle"
+  pass "matrix: agy's background-task panel under the composer is stepped over, never read as the composer"
+}
+
 test_matrix_opencode_leftbar_signals() {
   # Real idle opencode: `┃`-prefixed rows holding an "Ask anything" hint,
   # blanks, and a Build-mode footer. Two independent idle signals: the shared
@@ -1773,6 +1810,7 @@ test_matrix_codex_idle_starfield_furniture
 test_matrix_pi_separated_needs_identity
 test_matrix_pi_dollar_status_footer_is_empty
 test_matrix_agy_separated_glyph_row
+test_matrix_agy_task_panel_below_composer
 test_matrix_opencode_leftbar_signals
 test_matrix_opencode_leftbar_cwd_furniture
 test_matrix_opencode_leftbar_abs_cwd_furniture

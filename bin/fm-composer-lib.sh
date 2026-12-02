@@ -2546,9 +2546,64 @@ _fm_composer_classify_pi_rows() {  # <screen> <styled>
 # without the glyph. The glyph row is the shape proof, so a pair whose first
 # row does not lead with `>` stays unknown; any text after the glyph or on a
 # later row is pending, and only a lone glyph over blank rows is empty.
+#
+# With background tasks running, agy draws a task panel in a SECOND pair
+# directly below the composer's closing rule (verified through Herdr, agy
+# 1.5.22): up to five `● [hh:mm:ss] <task> running` rows, then `↓ <n> more`
+# when more exist, then a third rule above `? for shortcuts`. That panel is
+# the scan's bottom-most pair, so when every row of it is a task row the
+# composer is the pair whose closing rule is the panel's opening rule. A panel
+# row is matched whole and anchored, so any other row keeps the bottom pair
+# and its unknown verdict.
+FM_COMPOSER_AGY_TASK_ROW_RE='^● \[[0-9]{2}:[0-9]{2}:[0-9]{2}\] .+ running$|^↓ [0-9]+ more$'
+
+_fm_composer_agy_plain_row() {  # <n> <screen> -> trimmed plain row on stdout
+  local trimmed
+  trimmed=$(_fm_composer_screen_row "$1" "$2" | fm_composer_strip_ansi)
+  fm_composer_normalize_trim_var trimmed
+  printf '%s' "$trimmed"
+}
+
+# _fm_composer_agy_composer_pair: print "<open> <close>" for the agy composer
+# pair, stepping over a task panel in the bottom pair; fail when the panel's
+# rows are not all task rows or no opening rule lies within the pair limit.
+_fm_composer_agy_composer_pair() {  # <screen>
+  local screen=$1 open=$FM_COMPOSER_SCAN_PI_OPEN close=$FM_COMPOSER_SCAN_PI_CLOSE
+  local row trimmed tasks=0 pi_max
+  trimmed=$(_fm_composer_agy_plain_row "$((open + 1))" "$screen")
+  case "$trimmed" in
+    '●'*) ;;
+    *) printf '%s %s' "$open" "$close"; return 0 ;;
+  esac
+  row=$((open + 1))
+  while [ "$row" -lt "$close" ]; do
+    trimmed=$(_fm_composer_agy_plain_row "$row" "$screen")
+    printf '%s\n' "$trimmed" | LC_ALL=C grep -Eq "$FM_COMPOSER_AGY_TASK_ROW_RE" || return 1
+    tasks=$((tasks + 1))
+    row=$((row + 1))
+  done
+  [ "$tasks" -gt 0 ] || return 1
+  pi_max=$FM_COMPOSER_PI_MAX_LINES
+  case "$pi_max" in ''|*[!0-9]*|0) pi_max=8 ;; esac
+  close=$open
+  row=$((close - 1))
+  while [ "$row" -ge 0 ] && [ "$((close - row - 1))" -le "$pi_max" ]; do
+    trimmed=$(_fm_composer_agy_plain_row "$row" "$screen")
+    if _fm_composer_pi_separator_row "$trimmed"; then
+      printf '%s %s' "$row" "$close"
+      return 0
+    fi
+    row=$((row - 1))
+  done
+  return 1
+}
+
 _fm_composer_classify_agy_rows() {  # <screen> <styled>
-  local screen=$1 styled=$2 row raw content
-  row=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
+  local screen=$1 styled=$2 row raw content pair open close
+  pair=$(_fm_composer_agy_composer_pair "$screen") || { printf 'unknown'; return 0; }
+  open=${pair%% *}
+  close=${pair#* }
+  row=$((open + 1))
   raw=$(_fm_composer_screen_row "$row" "$screen")
   content=$(_fm_composer_row_content "$raw" "$styled")
   case "$content" in
@@ -2563,7 +2618,7 @@ _fm_composer_classify_agy_rows() {  # <screen> <styled>
       ;;
   esac
   row=$((row + 1))
-  while [ "$row" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; do
+  while [ "$row" -lt "$close" ]; do
     raw=$(_fm_composer_screen_row "$row" "$screen")
     content=$(_fm_composer_row_content "$raw" "$styled")
     if [ -n "$content" ]; then
