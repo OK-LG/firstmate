@@ -86,6 +86,10 @@
 #                get`; the tmux foreground-process probe), because a blank
 #                region between two transcript rules is otherwise exactly the
 #                strict rule's unidentifiable blank row.
+#                agy (Antigravity CLI) draws the same pair around a `>` row
+#                (`>` alone when idle, `> draft` when typed, wrapped drafts on
+#                indented rows below it), so an agy identity proves that pair
+#                too; `>` is a shell glyph, so the row alone never proves it.
 #                A separated pair that closes over a bare AGENT-GLYPH row is a
 #                different, self-proving thing: real claude 2.x draws exactly
 #                that (`─` rule, `❯`+NBSP, `─` rule), so the glyph inside the
@@ -2535,6 +2539,97 @@ _fm_composer_classify_pi_rows() {  # <screen> <styled>
   printf 'empty'
 }
 
+# _fm_composer_classify_agy_rows: the rows between an agy separator pair. agy
+# (verified live through Herdr and tmux, agy 1.5.22) draws its composer as a
+# `>` glyph row directly below the opening rule: `>` alone when idle,
+# `> draft` once text is typed, and a long draft wraps onto indented rows below
+# without the glyph. The glyph row is the shape proof, so a pair whose first
+# row does not lead with `>` stays unknown; any text after the glyph or on a
+# later row is pending, and only a lone glyph over blank rows is empty.
+#
+# With background tasks running, agy draws a task panel in a SECOND pair
+# directly below the composer's closing rule (verified through Herdr, agy
+# 1.5.22): up to five `● [hh:mm:ss] <task> running` rows, then `↓ <n> more`
+# when more exist, then a third rule above `? for shortcuts`. That panel is
+# the scan's bottom-most pair, so when every row of it is a task row the
+# composer is the pair whose closing rule is the panel's opening rule. A panel
+# row is matched whole and anchored, so any other row keeps the bottom pair
+# and its unknown verdict.
+FM_COMPOSER_AGY_TASK_ROW_RE='^● \[[0-9]{2}:[0-9]{2}:[0-9]{2}\] .+ running$|^↓ [0-9]+ more$'
+
+_fm_composer_agy_plain_row() {  # <n> <screen> -> trimmed plain row on stdout
+  local trimmed
+  trimmed=$(_fm_composer_screen_row "$1" "$2" | fm_composer_strip_ansi)
+  fm_composer_normalize_trim_var trimmed
+  printf '%s' "$trimmed"
+}
+
+# _fm_composer_agy_composer_pair: print "<open> <close>" for the agy composer
+# pair, stepping over a task panel in the bottom pair; fail when the panel's
+# rows are not all task rows or no opening rule lies within the pair limit.
+_fm_composer_agy_composer_pair() {  # <screen>
+  local screen=$1 open=$FM_COMPOSER_SCAN_PI_OPEN close=$FM_COMPOSER_SCAN_PI_CLOSE
+  local row trimmed tasks=0 pi_max
+  trimmed=$(_fm_composer_agy_plain_row "$((open + 1))" "$screen")
+  case "$trimmed" in
+    '●'*) ;;
+    *) printf '%s %s' "$open" "$close"; return 0 ;;
+  esac
+  row=$((open + 1))
+  while [ "$row" -lt "$close" ]; do
+    trimmed=$(_fm_composer_agy_plain_row "$row" "$screen")
+    printf '%s\n' "$trimmed" | LC_ALL=C grep -Eq "$FM_COMPOSER_AGY_TASK_ROW_RE" || return 1
+    tasks=$((tasks + 1))
+    row=$((row + 1))
+  done
+  [ "$tasks" -gt 0 ] || return 1
+  pi_max=$FM_COMPOSER_PI_MAX_LINES
+  case "$pi_max" in ''|*[!0-9]*|0) pi_max=8 ;; esac
+  close=$open
+  row=$((close - 1))
+  while [ "$row" -ge 0 ] && [ "$((close - row - 1))" -le "$pi_max" ]; do
+    trimmed=$(_fm_composer_agy_plain_row "$row" "$screen")
+    if _fm_composer_pi_separator_row "$trimmed"; then
+      printf '%s %s' "$row" "$close"
+      return 0
+    fi
+    row=$((row - 1))
+  done
+  return 1
+}
+
+_fm_composer_classify_agy_rows() {  # <screen> <styled>
+  local screen=$1 styled=$2 row raw content pair open close
+  pair=$(_fm_composer_agy_composer_pair "$screen") || { printf 'unknown'; return 0; }
+  open=${pair%% *}
+  close=${pair#* }
+  row=$((open + 1))
+  raw=$(_fm_composer_screen_row "$row" "$screen")
+  content=$(_fm_composer_row_content "$raw" "$styled")
+  case "$content" in
+    '>') ;;
+    '> '*)
+      printf 'pending'
+      return 0
+      ;;
+    *)
+      printf 'unknown'
+      return 0
+      ;;
+  esac
+  row=$((row + 1))
+  while [ "$row" -lt "$close" ]; do
+    raw=$(_fm_composer_screen_row "$row" "$screen")
+    content=$(_fm_composer_row_content "$raw" "$styled")
+    if [ -n "$content" ]; then
+      printf 'pending'
+      return 0
+    fi
+    row=$((row + 1))
+  done
+  printf 'empty'
+}
+
 _fm_composer_classify_bare_pi_overlap() {  # <screen> <styled> <has-identity> <identity> <bare-row>
   local screen=$1 styled=$2 has_identity=$3 identity=$4 row=$5 agent
   if [ "$has_identity" != 1 ]; then
@@ -2588,13 +2683,20 @@ _fm_composer_pi_verdict() {  # <screen> <styled> <has_identity> <identity>
   # conjunction: an idle polytoken proves an empty composer, and a working
   # polytoken keeps the strict unknown - its composer really is empty
   # mid-turn (Enter queues, verified live), but the unknown keeps the
-  # busy-queue conversion honest through the submit cores.
-  if { [ "$agent" != pi ] && [ "$agent" != polytoken ]; } \
+  # busy-queue conversion honest through the submit cores. agy is the third
+  # owner under the same conjunction, with its own `>` glyph-row content rule
+  # (_fm_composer_classify_agy_rows); Herdr's native probe names it `agy`.
+  if { [ "$agent" != pi ] && [ "$agent" != polytoken ] && [ "$agent" != agy ]; } \
     || [ "$FM_COMPOSER_SCAN_PI_PAIR_VALID" != 1 ]; then
     printf 'unknown'
     return 0
   fi
-  state=$(_fm_composer_classify_pi_rows "$screen" "$styled")
+  if [ "$agent" = agy ]; then
+    state=$(_fm_composer_classify_agy_rows "$screen" "$styled")
+  else
+    state=$(_fm_composer_classify_pi_rows "$screen" "$styled")
+  fi
+  [ "$state" != unknown ] || { printf 'unknown'; return 0; }
   if [ "$state" = pending ]; then
     printf 'pending'
     return 0
