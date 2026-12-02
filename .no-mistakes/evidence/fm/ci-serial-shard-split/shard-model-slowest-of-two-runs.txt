@@ -1,0 +1,17 @@
+== NEW 14 shards timed with slowest of main runs 46433276166 and 44341931032
+shard  1 measured_ms= 1090463 (18.2 min) unmeasured=0
+shard  2 measured_ms= 1090523 (18.2 min) unmeasured=0
+shard  3 measured_ms= 1090512 (18.2 min) unmeasured=0
+shard  4 measured_ms= 1090484 (18.2 min) unmeasured=0
+shard  5 measured_ms= 1090475 (18.2 min) unmeasured=0
+shard  6 measured_ms= 1090524 (18.2 min) unmeasured=0
+shard  7 measured_ms= 1085656 (18.1 min) unmeasured=0
+shard  8 measured_ms= 1090458 (18.2 min) unmeasured=0
+shard  9 measured_ms= 1090452 (18.2 min) unmeasured=0
+shard 10 measured_ms= 1090523 (18.2 min) unmeasured=0
+shard 11 measured_ms= 1090490 (18.2 min) unmeasured=0
+shard 12 measured_ms= 1090458 (18.2 min) unmeasured=0
+shard 13 measured_ms= 1090511 (18.2 min) unmeasured=0
+shard 14 measured_ms= 1090467 (18.2 min) unmeasured=0
+== BASE old shard 11 with same data
+old shard 11 measured_ms=1730372 (28.8 min)

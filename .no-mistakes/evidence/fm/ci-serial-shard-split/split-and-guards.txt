@@ -1,0 +1,40 @@
+== Old shard 11 members (base) -> new shard, measured ms
+tests/fm-pr-check-security.test.sh                           new_shard=6   563188 ms
+tests/fm-teardown.test.sh                                    new_shard=9   415966 ms
+tests/fm-watch-arm.test.sh                                   new_shard=14  278203 ms
+tests/fm-secondmate-safety.test.sh                           new_shard=8   67217 ms
+tests/fm-calm-pi-extension.test.sh                           new_shard=14  59137 ms
+tests/fm-agy-primary.test.sh                                 new_shard=9   27774 ms
+tests/fm-hc-lab.test.sh                                      new_shard=4   454 ms
+tests/fm-pipeline-spend.test.sh                              new_shard=10  1964 ms
+tests/fm-remote-job-launchagent.test.sh                      new_shard=2   57653 ms
+tests/fm-usage-warner.test.sh                                new_shard=9   24041 ms
+tests/fm-codex-stop-park.test.sh                             new_shard=4   26624 ms
+tests/fm-busy-adapter-wiring.test.sh                         new_shard=10  129108 ms
+tests/fm-wake-drain-unread-status.test.sh                    new_shard=13  20667 ms
+tests/fm-claude-trust.test.sh                                new_shard=7   11429 ms
+tests/fm-watch-checkpoint.test.sh                            new_shard=14  24190 ms
+tests/fm-tangle-guard.test.sh                                new_shard=10  11283 ms
+tests/fm-lane-vitals.test.sh                                 new_shard=8   735 ms
+tests/fm-tmux-agent-liveness.test.sh                         new_shard=10  4566 ms
+tests/fm-claude-account-quota.test.sh                        new_shard=13  452 ms
+tests/fm-peek-remote.test.sh                                 new_shard=14  860 ms
+tests/fm-nm-test-contract.test.sh                            new_shard=1   1218 ms
+tests/fm-claude-tool-exclude-live.test.sh                    new_shard=7   105 ms
+tests/fm-kimi-trust-prompt-live-e2e.test.sh                  new_shard=4   107 ms
+tests/fm-sessionstart-hook-live-e2e.test.sh                  new_shard=11  105 ms
+tests/fm-backend-paseo-smoke.test.sh                         new_shard=14  26 ms
+
+== Partition check: union of 14 shards vs whole portable-serial lane
+lane=301 union=301 dupes=0 diff_lines=0
+
+== Adversarial lane names
+portable-serial-11of12: exit=2 fm-test-run: lane 'portable-serial-11of12' asks for 12 portable serial shards but this runner is configured for 14 (see --list-lanes)
+portable-serial-15of14: exit=2 fm-test-run: lane 'portable-serial-15of14' shard index is outside 1..14 (see --list-lanes)
+portable-serial-0of14: exit=2 fm-test-run: lane 'portable-serial-0of14' shard index is outside 1..14 (see --list-lanes)
+portable-serial-14of14: exit=0 tests/fm-backend-paseo-smoke.test.sh
+
+== CI matrix (parsed YAML) vs runner lanes
+matrix.shard = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+timeout-minutes = 30
+runner serial lanes = 14

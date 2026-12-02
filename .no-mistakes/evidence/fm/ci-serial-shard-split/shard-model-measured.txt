@@ -1,0 +1,29 @@
+== BASE f5b8308d (12 shards), membership timed with main run 46433276166 measurements
+shard  1 scripts=15 measured_ms=  931495 (15.5 min) unmeasured=0
+shard  2 scripts=26 measured_ms= 1283348 (21.4 min) unmeasured=0
+shard  3 scripts=26 measured_ms= 1133491 (18.9 min) unmeasured=0
+shard  4 scripts=26 measured_ms= 1489855 (24.8 min) unmeasured=0
+shard  5 scripts=27 measured_ms=  943630 (15.7 min) unmeasured=0
+shard  6 scripts=25 measured_ms=  906949 (15.1 min) unmeasured=0
+shard  7 scripts=26 measured_ms= 1003096 (16.7 min) unmeasured=0
+shard  8 scripts=25 measured_ms=  998286 (16.6 min) unmeasured=0
+shard  9 scripts=27 measured_ms=  909052 (15.2 min) unmeasured=0
+shard 10 scripts=27 measured_ms= 1223370 (20.4 min) unmeasured=0
+shard 11 scripts=25 measured_ms= 1727072 (28.8 min) unmeasured=0
+shard 12 scripts=26 measured_ms= 1002722 (16.7 min) unmeasured=0
+
+== NEW 7bdf4616 (14 shards), same measurements
+shard  1 scripts=16 measured_ms=  902063 (15.0 min) unmeasured=0
+shard  2 scripts=20 measured_ms= 1071298 (17.9 min) unmeasured=0
+shard  3 scripts=21 measured_ms=  652379 (10.9 min) unmeasured=0
+shard  4 scripts=21 measured_ms= 1057923 (17.6 min) unmeasured=0
+shard  5 scripts=21 measured_ms= 1030816 (17.2 min) unmeasured=0
+shard  6 scripts=22 measured_ms= 1074310 (17.9 min) unmeasured=0
+shard  7 scripts=22 measured_ms= 1001123 (16.7 min) unmeasured=0
+shard  8 scripts=22 measured_ms=  937211 (15.6 min) unmeasured=0
+shard  9 scripts=22 measured_ms= 1029670 (17.2 min) unmeasured=0
+shard 10 scripts=23 measured_ms=  983020 (16.4 min) unmeasured=0
+shard 11 scripts=23 measured_ms=  991961 (16.5 min) unmeasured=0
+shard 12 scripts=22 measured_ms=  943364 (15.7 min) unmeasured=0
+shard 13 scripts=23 measured_ms=  909266 (15.2 min) unmeasured=0
+shard 14 scripts=23 measured_ms=  967962 (16.1 min) unmeasured=0

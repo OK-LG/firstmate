@@ -1,0 +1,4 @@
+fmbase.4v4t tests/fm-trace-context-spawn.test.sh exit=0 fails=1 not ok - enabled trace-context spawn should succeed: expected exit 0, got 1
+fmbase.4v4t tests/fm-lane-capacity-integration.test.sh exit=0 fails=1 not ok - a spawn with room in the budget: warning: /tmp/fm-lane-capacity-integration.t5m0vc/gate/home/data/task-a/launch
+01M8VKS43QT2DVM8QNX0085MHA tests/fm-trace-context-spawn.test.sh exit=0 fails=1 not ok - failed metadata append must not leave a traceparent= claim in meta
+01M8VKS43QT2DVM8QNX0085MHA tests/fm-lane-capacity-integration.test.sh exit=0 fails=1 not ok - a host on battery must close the battery gate (expected '[false,["battery"]]', got '[false,["swap","battery"]]'
