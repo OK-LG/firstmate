@@ -1,0 +1,9 @@
+# Wrapped draft
+ ┃ esc to dismiss
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> hello there and this is a very long draft that should wrap across more than one row of the agy composer so that the
+  continuation row has no glyph at all and keeps going on
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                               Claude Opus 5.5 · medium
+identity=agy idle
+composer_state=pending

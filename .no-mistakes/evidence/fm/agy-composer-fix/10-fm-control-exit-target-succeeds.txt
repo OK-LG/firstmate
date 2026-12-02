@@ -1,0 +1,19 @@
+# TARGET 5d1c24ca: bin/fm-control.sh agytask exit  (idle agy, empty composer, live background-task panel)
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [08:51:59] sleep 1800 running
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                           Claude Opus 5.5 · medium · 1 task(s) · /tasks
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.6sjTY8
+stopped agytask harness=agy backend=herdr endpoint=fm-lab-agyfix-3495893-26490:w1:p1 worktree=/tmp/agy-lab-work.nXBiSO
+exit_code=0
+# herdr agent get after exit:
+{"agent":null,"agent_status":null}
+# pane after exit:
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [08:51:59] sleep 1800 running
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Resume with -c (or command below):
+agy --conversation=56be8e22-a542-4858-845d-404a035fc5ca
+root@vultr:/tmp/agy-lab-work.nXBiSO#

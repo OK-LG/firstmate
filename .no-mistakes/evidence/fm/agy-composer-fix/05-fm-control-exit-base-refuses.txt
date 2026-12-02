@@ -1,0 +1,4 @@
+# BASE f5b8308d: FM_HOME=<lab> bin/fm-control.sh agytask exit   (agy idle, composer visibly empty)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.6sjTY8
+error: task agytask's composer state is 'unknown', not proven empty; refusing to type the /quit exit command because it could concatenate onto existing text. Clear the composer, then retry 'exit'
+exit_code=1

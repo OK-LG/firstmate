@@ -1,0 +1,25 @@
+# TARGET 5d1c24ca: bin/fm-control.sh agytask relaunch --harness claude (lab home, idle agy, empty composer)
+# The exit stage passes (agent stopped). The claude launch stage then refused on the lab fixture's worktree, which is not a linked task worktree (lab setup, not this change).
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.6sjTY8
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.6sjTY8
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: task agytask's recorded worktree '/tmp/agy-lab-work.nXBiSO' is the primary home or checkout (the recorded project repository's primary checkout), not an isolated task worktree; refusing to relaunch a worker there
+error: the replacement agent for agytask could not be launched on claude
+error: agytask's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /tmp/agy-lab-work.nXBiSO
+exit_code=1
+# relaunch journal:
+v1
+task=agytask
+phase=failed:launching
+ts=2026-12-02T08:54:22Z
+backend=herdr
+endpoint=fm-lab-agyfix-3495893-26490:w1:p1
+worktree=/tmp/agy-lab-work.nXBiSO
+kind=ship
+from_harness=agy
+from_model=default
+from_effort=default
+to_harness=claude
+to_model=default
+to_effort=default
+rollback=prior-record-kept

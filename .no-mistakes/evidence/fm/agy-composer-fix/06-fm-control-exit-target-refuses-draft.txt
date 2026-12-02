@@ -1,0 +1,13 @@
+# TARGET 5d1c24ca: bin/fm-control.sh agytask exit with a typed draft in the agy composer
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> keep this draft
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                               Claude Opus 5.5 · medium
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.6sjTY8
+error: task agytask's composer visibly holds pending text; refusing to type the /quit exit command because it would concatenate onto that text. Clear or submit the pending text, then retry 'exit'
+exit_code=1
+# pane after the refusal (draft intact, no /quit appended):
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> keep this draft
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                               Claude Opus 5.5 · medium

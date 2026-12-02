@@ -1,0 +1,18 @@
+$ herdr pane read w1:p1 --source visible  (agy trust dialog, lab session)
+Accessing workspace:
+
+/tmp/agy-lab-work.nXBiSO
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+                                                                                               Claude Opus 5.5 · medium
+
+$ fm_backend_herdr_composer_state <lab>:w1:p1
+identity=agy blocked
+composer_state=unknown

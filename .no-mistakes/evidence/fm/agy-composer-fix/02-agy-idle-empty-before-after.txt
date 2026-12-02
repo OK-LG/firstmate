@@ -1,0 +1,21 @@
+# Idle agy composer in Herdr lab session (agy 1.5.22 / herdr 0.9.5)
+$ herdr agent get w1:p1
+{"agent":"agy","agent_status":"idle"}
+$ herdr pane read w1:p1 --source visible (bottom)
+ ┃ esc to dismiss
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                Claude Opus 5.5 · medium
+$ herdr pane read w1:p1 --source visible --format ansi (bottom, ESC shown as \e)
+\e[0m\e[38;5;8m────────────────────────────────────────────────�
+\e[0m\e[38;5;12m>\e[0m
+\e[0m\e[38;5;8m────────────────────────────────────────────────�
+\e[0m\e[38;5;8m? for shortcuts                                                                                \e[0m\e[2mClaude Opus 5.5 · medium\e[0m
+
+## BASE commit f5b8308d fm_backend_herdr_composer_state:
+identity=agy idle
+composer_state=unknown
+## TARGET commit 5d1c24ca fm_backend_herdr_composer_state:
+identity=agy idle
+composer_state=empty
