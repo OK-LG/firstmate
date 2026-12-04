@@ -1072,7 +1072,11 @@ records_after_send=$(find "$PARENT_ROUTE_INBOX" -maxdepth 1 -name '*.msg' | wc -
 [ "$records_after_send" -eq $((records_before_send + 1)) ] \
   || fail "the retried remote steer did not dedup onto one new record, went $records_before_send -> $records_after_send"
 assert_no_grep 'report the build result' "$HERDR_LOG" "the steer payload was typed into the remote pane"
-assert_grep 'Firstmate instruction waiting' "$HERDR_LOG" "the remote doorbell never rang"
+for _ in $(seq 1 100); do
+  grep -q 'Firstmate instruction waiting' "$HERDR_LOG" 2>/dev/null && break
+  sleep 0.1
+done
+assert_grep 'Firstmate instruction waiting' "$HERDR_LOG" "the detached remote doorbell never rang"
 CORR=$(newest_remote_inbox_corr)
 [ -n "$CORR" ] || fail "remote send did not carry a correlation token"
 assert_grep "FM_PENDING_REPLY_EXISTING_CORR=$CORR" "$TMP_ROOT/send.err" "ambiguous remote send did not print its correlation-reusing command"

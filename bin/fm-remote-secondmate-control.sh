@@ -392,11 +392,10 @@ cmd_send_body() {
   # transport failure lands on the existing record instead of a duplicate - so
   # the parent may safely repeat this leg. Exit 0 once the record durably
   # exists; no ring outcome changes it, because the parent transport owns any
-  # retry or reply-tracking policy from here. The commit is announced on
-  # stdout before the ring, and the ring is the bounded committed-first ring,
-  # so a doorbell slower than the parent's transport budget can neither hold
-  # this leg open nor make a committed record look lost
-  # (bin/fm-task-inbox-lib.sh "Committed-first ring").
+  # retry or reply-tracking policy from here. The parent sees this leg's
+  # stdout only when its remote job completes, so the leg runs no inline ring:
+  # it announces the commit and rings detached, and the job returns right
+  # after the commit (bin/fm-task-inbox-lib.sh "Committed-first ring").
   if ! rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode"); then
     fm_lock_release "$meta_lock"
     die "steering-inbox record could not be written under $CONTROL_STATE/$id.inbox"
@@ -412,7 +411,7 @@ cmd_send_body() {
       return 0
       ;;
   esac
-  fm_task_inbox_ring_bounded "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
+  fm_task_inbox_ring_bounded "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" detached || ring_rc=$?
   case "$ring_rc" in
     1) printf 'notice: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at %s\n' "$rec" >&2 ;;
     2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;

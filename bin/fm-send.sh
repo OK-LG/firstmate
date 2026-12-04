@@ -144,12 +144,14 @@
 # locally: leg exit 0 means durably recorded (fm-send then exits 0, marks the
 # pending-reply expectation delivered, and closes any --resolve-key
 # decisions), and any real remote failure fails loudly with the remote leg's
-# own stderr attached. The leg announces its committed record on stdout before
-# it rings (fm_task_inbox_announce_committed), and an announced commit is
-# delivery whatever the transport's exit status, so a remote doorbell slower
-# than the budget or a connection lost during it cannot leave a committed
-# steer unconfirmed; only a leg that announced nothing, such as one from an
-# older code root, takes the transport-loss contract below. Transport loss (ssh exit 255) means completion unknown,
+# own stderr attached. The parent sees the leg's stdout only when its remote
+# job completes, so the leg rings detached and returns right after the commit:
+# a slow remote doorbell never holds the job against the budget, and its
+# doorbell outcome is ring-pending. The leg announces its committed record on
+# stdout (fm_task_inbox_announce_committed), and an announced commit is
+# delivery whatever the transport's exit status; only a leg that announced
+# nothing, such as one from an older code root or one whose job never
+# completed, takes the transport-loss contract below. Transport loss (ssh exit 255) means completion unknown,
 # so fm-send retries the identical leg once - safe because the remote write
 # deduplicates the same request onto the same record - and a still-lost
 # transport exits nonzero while preserving a reply-bearing marked request's
@@ -1103,12 +1105,11 @@ else
     # retry that would only wait out the same busy remote queue again. (A
     # remote job's own timeout also relays as 124; treating it as unconfirmed
     # stays safe because the remote enqueue deduplicates.)
-    # The remote leg announces its committed record on stdout before it rings
-    # (fm_task_inbox_announce_committed), so an announced commit is delivery
-    # whatever the transport did afterwards: a doorbell that outlived the
-    # budget or a connection lost during the ring cannot turn a committed
-    # record into an unconfirmed send. A leg from an older code root announces
-    # nothing and keeps the exit-status contract below.
+    # The remote leg announces its committed record on stdout and rings
+    # detached, so its job completes right after the commit and an announced
+    # commit is delivery whatever the transport did afterwards. A leg that
+    # announced nothing, such as one from an older code root, keeps the
+    # exit-status contract below.
     REMOTE_OUT=
     fm_send_remote_attempt() {
       local out rc=0

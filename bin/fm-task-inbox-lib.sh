@@ -101,9 +101,14 @@
 # ring in flight (.ring.lock) leaves .ring-wanted and returns, and the holder
 # rings once more after it releases. A fire-and-forget record never coalesces
 # and never gets a follow-up ringer: it keeps its one bounded attempt plus the
-# one retry ring below. A remote writer announces the commit on stdout
-# (fm_task_inbox_announce_committed) before it rings, so its caller can count
-# the record as delivered even when the transport dies during the ring.
+# one retry ring below. A remote writer rings in detached mode: it runs no
+# inline attempt and starts the ring detached at once (the follow-up ringer
+# with an immediate first round for an ordinary record, one bounded detached
+# attempt for a fire-and-forget record), so its leg returns right after the
+# commit. Its parent sees the leg's stdout only when the remote job completes,
+# which is then immediately after the commit; the leg still announces the
+# commit (fm_task_inbox_announce_committed) so a transport lost after that
+# cannot make the committed record look lost.
 #
 # Inbox names containing bytes outside printable ASCII are unsupported. The
 # doorbell refuses them rather than sending terminal control bytes to a pane.
@@ -791,16 +796,26 @@ _fm_task_inbox_ring_claim() {  # <inbox-dir>
 # pending composer, 2 unreached, 3 exited endpoint - fm_task_inbox_ring's own
 # codes - or 4 ring pending: the attempt hit its bound, or a ring already in
 # flight for this inbox will cover the record. Codes 1, 2, and 4 for an
-# ordinary record mean a follow-up ringer is retrying.
-fm_task_inbox_ring_bounded() {  # <backend> <target> <record-path> [expected-label]
-  local backend=$1 target=$2 rec=$3 label=${4:-} dir rc=0
+# ordinary record mean a follow-up ringer is retrying. With mode "detached" no
+# attempt runs inline: the ring starts detached and the return is always 4.
+fm_task_inbox_ring_bounded() {  # <backend> <target> <record-path> [expected-label] [detached]
+  local backend=$1 target=$2 rec=$3 label=${4:-} mode=${5:-} dir rc=0
   dir=${rec%/*}
   dir=${dir%/handled}
   if fm_task_inbox_is_fire_and_forget "$rec"; then
+    if [ "$mode" = detached ]; then
+      _fm_task_inbox_detach _fm_task_inbox_ring_timed "$backend" "$target" "$rec" "$label"
+      return 4
+    fi
     _fm_task_inbox_ring_timed "$backend" "$target" "$rec" "$label" || rc=$?
     return "$rc"
   fi
   _fm_task_inbox_ring_claim "$dir" || return 4
+  if [ "$mode" = detached ]; then
+    fm_lock_release "$dir/.ring.lock" || true
+    _fm_task_inbox_ring_followup "$backend" "$target" "$rec" "$label" now
+    return 4
+  fi
   _fm_task_inbox_ring_timed "$backend" "$target" "$rec" "$label" || rc=$?
   fm_lock_release "$dir/.ring.lock" || true
   case "$rc" in
@@ -818,13 +833,17 @@ fm_task_inbox_ring_bounded() {  # <backend> <target> <record-path> [expected-lab
 # timeout that kills its group cannot take it down, and no inherited stdio, so
 # a caller capturing the writer's output never waits for it.
 _fm_task_inbox_ring_followup() {  # <backend> <target> <record-path> <label> <now|later>
+  _fm_task_inbox_detach _fm_task_inbox_ringer "$@"
+}
+
+_fm_task_inbox_detach() {  # <function> [args...]
   local monitor=0
   case $- in *m*) monitor=1 ;; esac
   set -m
   (
     exec </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
     set +e
-    _fm_task_inbox_ringer "$@"
+    "$@"
   ) &
   [ "$monitor" = 1 ] || set +m
 }
