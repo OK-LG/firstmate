@@ -407,7 +407,6 @@ cmd_send_body() {
       # The dedup landed on a record the worker already acknowledged: the
       # steer was delivered and acted on, so there is nothing to announce.
       printf 'notice: this steer was already delivered and acknowledged at %s; nothing re-rung\n' "$rec" >&2
-      printf '%s acknowledged\n' "$FM_TASK_INBOX_DOORBELL_MARK"
       return 0
       ;;
   esac
@@ -418,7 +417,6 @@ cmd_send_body() {
     3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     4) printf 'notice: doorbell still ringing or coalesced into a ring in flight for %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
   esac
-  printf '%s %s\n' "$FM_TASK_INBOX_DOORBELL_MARK" "$(fm_task_inbox_doorbell_word "$ring_rc")"
 }
 
 cmd_send() {

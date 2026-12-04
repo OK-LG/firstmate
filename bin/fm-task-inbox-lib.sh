@@ -86,10 +86,10 @@
 # acknowledged record drops its mark. The remote steer leg has no watcher
 # ladder and owes no retry.
 #
-# Committed-first ring (fm_task_inbox_ring_bounded): a writer that has just
-# committed a record rings through this, never through a bare
-# fm_task_inbox_ring, because a ring can block for minutes on a loaded backend
-# while the record is already the delivery. The first attempt runs in a child
+# Committed-first ring (fm_task_inbox_ring_bounded): fm-send and the remote
+# send leg ring a record they have just committed through this, not through a
+# bare fm_task_inbox_ring, because a ring can block for minutes on a loaded
+# backend while the record is already the delivery. The first attempt runs in a child
 # process bounded by FM_TASK_INBOX_RING_WAIT_SECS; the writer then returns.
 # An ordinary record whose first attempt did not ring - skipped, unreached, or
 # still running at the bound - gets a detached follow-up ringer in its own
@@ -145,10 +145,8 @@ FM_TASK_INBOX_RING_BACKOFF_DEFAULT='5 15 30'
 # Wanted-driven rounds one follow-up ringer may run before it stops; a burst
 # longer than this is left to the watcher's ladder.
 FM_TASK_INBOX_RING_ROUNDS=4
-# The stdout lines a remote writer prints once its record is committed and,
-# later, once its bounded ring has an outcome.
+# The stdout line a remote writer prints once its record is committed.
 FM_TASK_INBOX_COMMITTED_MARK='fm-task-inbox-committed'
-FM_TASK_INBOX_DOORBELL_MARK='fm-task-inbox-doorbell'
 # Non-space characters a composer piece of our doorbell needs before it is
 # claimed as ours, verified Enters for a held doorbell, and Ctrl-U presses for
 # a held piece of one. Constants: no caller has a reason to vary them.
@@ -706,31 +704,12 @@ fm_task_inbox_committed_record() {  # < captured-stdout
   _fm_task_inbox_marked_value "$FM_TASK_INBOX_COMMITTED_MARK"
 }
 
-# The doorbell outcome word for a fm_task_inbox_ring_bounded return code:
-# rung, endpoint-exited (recovery owns the record), or ring-pending (a later
-# ring owns it). A remote writer prints it after its ring as
-# "<FM_TASK_INBOX_DOORBELL_MARK> <word>", or the word acknowledged when its
-# idempotent write landed on a record the worker had already handled.
-fm_task_inbox_doorbell_word() {  # <ring-rc>
-  case "$1" in
-    0) printf 'rung' ;;
-    3) printf 'endpoint-exited' ;;
-    *) printf 'ring-pending' ;;
-  esac
-}
-
-# The doorbell word a remote writer announced in its captured stdout, read on
-# stdin, or fail when none arrived.
-fm_task_inbox_announced_doorbell() {  # < captured-stdout
-  _fm_task_inbox_marked_value "$FM_TASK_INBOX_DOORBELL_MARK"
-}
-
-# Captured stdout on stdin without the two announcement lines above.
+# Captured stdout on stdin without the commit announcement line above.
 fm_task_inbox_strip_announcements() {  # < captured-stdout
   local line
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      "$FM_TASK_INBOX_COMMITTED_MARK "?*|"$FM_TASK_INBOX_DOORBELL_MARK "?*) ;;
+      "$FM_TASK_INBOX_COMMITTED_MARK "?*) ;;
       *) printf '%s\n' "$line" ;;
     esac
   done

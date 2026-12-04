@@ -151,6 +151,26 @@ test_text_steer_rides_inbox() {
 # A home nested deep must not lengthen the doorbell: a long line wraps past
 # what a composer read can prove, so a Herdr submit reports it never reached
 # the pane and every re-ring fails the same way.
+# Contract: a delivered inbox-plane send prints nothing on stdout, because
+# callers such as the watcher's pending-reply recovery share fm-send's stdout
+# with their own wake output.
+test_successful_send_is_silent_on_stdout() {
+  local dir rc
+  dir=$(setup_case silent-stdout)
+  : >"$dir/send.log"
+  rc=0
+  env PATH="$dir/fakebin:$PATH" \
+    FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" FM_SEND_LOG="$dir/send.log" \
+    FM_SEND_SETTLE=0 \
+    "$SEND" t1 "please rebase onto main" >"$dir/send.out" 2>"$dir/send.err" || rc=$?
+  expect_code 0 "$rc" "an inbox-plane steer should exit 0 at enqueue: $(cat "$dir/send.err")"
+  [ -f "$dir/home/state/t1.inbox/001.msg" ] || fail "the steer was not durably recorded"
+  assert_contains "$(cat "$dir/send.log")" "Firstmate instruction waiting" \
+    "the doorbell should ring for a successful send"
+  [ ! -s "$dir/send.out" ] || fail "a successful inbox send must print nothing on stdout:"$'\n'"$(cat "$dir/send.out")"
+  pass "fm-send inbox: a successful send prints nothing on stdout"
+}
+
 test_deep_home_doorbell_stays_short() {
   local shallow deep home err rest typed shallow_typed found
   shallow=$(setup_case shallow-home)
@@ -280,8 +300,9 @@ test_ring_contention_commits_then_rings_later() {
   expect_code 0 "$rc" "a second committed steer must not fail during the same contention"
   [ -f "$dir/home/state/t1.inbox/001.msg" ] && [ -f "$dir/home/state/t1.inbox/002.msg" ] \
     || fail "both steers must be committed:"$'\n'"$(ls -a "$dir/home/state/t1.inbox")"
-  [ "$(grep -c 'delivery=committed doorbell=ring-pending' "$out")" = 2 ] \
-    || fail "each contended send must report committed with the doorbell ring-pending:"$'\n'"$(cat "$out")"
+  [ "$(grep -c 'doorbell still ringing after 1s or coalesced' "$err")" = 2 ] \
+    || fail "each contended send must report its doorbell ring-pending on stderr:"$'\n'"$(cat "$err")"
+  [ ! -s "$out" ] || fail "a committed send must print nothing on stdout:"$'\n'"$(cat "$out")"
   assert_contains "$(cat "$err")" "a follow-up ring retries with backoff" \
     "a ring-pending send should name the follow-up ring"
   [ ! -s "$dir/send.log" ] || fail "nothing can be typed while the backend is contended:"$'\n'"$(cat "$dir/send.log")"
@@ -607,6 +628,7 @@ test_empty_message_refused() {
 }
 
 test_text_steer_rides_inbox
+test_successful_send_is_silent_on_stdout
 test_deep_home_doorbell_stays_short
 test_multiline_steer_is_legal
 test_resend_enqueues_new_sequence

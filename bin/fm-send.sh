@@ -55,10 +55,8 @@
 # ring"), whose bound, follow-up ringer, and per-inbox coalescing keep a
 # loaded or locked backend from delaying or failing a committed steer, with
 # the watcher's re-ring ladder as the backstop. A delivered inbox-plane send
-# prints one stdout line,
-# "fm-send: delivery=committed doorbell=<rung|ring-pending|endpoint-exited> record=<path>",
-# where ring-pending means a later ring owns the doorbell, never that the
-# steer may be lost. A busy delivery or metadata lock makes the send wait up
+# prints nothing on stdout; a ring that did not land prints a stderr notice
+# that a later ring owns the doorbell, never that the steer may be lost. A busy delivery or metadata lock makes the send wait up
 # to FM_TASK_INBOX_LOCK_WAIT_SECS seconds (default 60 here) instead of refusing.
 # bin/fm-task-inbox-lib.sh owns the record format, doorbell line, and retry and
 # escalation policy for ordinary and fire-and-forget records.
@@ -703,13 +701,6 @@ fm_send_resend_exe() {
   printf '%q' "$SCRIPT_DIR/fm-send.sh"
 }
 
-# The inbox plane's per-send outcome, one stdout line: the record is committed,
-# and the doorbell is rung, ring-pending, or endpoint-exited
-# (fm_task_inbox_doorbell_word owns the words).
-fm_send_print_outcome() { # <record> <doorbell-word>
-  printf 'fm-send: delivery=committed doorbell=%s record=%s\n' "$2" "$1"
-}
-
 # Close-note body for --resolve-key. Ordinary keys keep answered: <excerpt>.
 # A pending-reply-* key uses the owning library's vocabulary so the reserved-key
 # fold actually closes it (fm_pending_reply_close_note_for_key).
@@ -1184,8 +1175,6 @@ else
       fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
       fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
     fi
-    REMOTE_DOORBELL=$(fm_task_inbox_announced_doorbell <<<"$REMOTE_OUT") || REMOTE_DOORBELL=ring-pending
-    fm_send_print_outcome "${REMOTE_RECORD:-remote:$TARGET_REMOTE_ID}" "$REMOTE_DOORBELL"
     exit 0
   fi
   if [ "$INBOX_PLANE" = 1 ]; then
@@ -1308,7 +1297,6 @@ else
     3) echo "fm-send: doorbell not typed because the agent in $T has exited; the steer is durably recorded at $INBOX_RECORD for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane" >&2 ;;
     4) echo "fm-send: doorbell still ringing after $(fm_task_inbox_ring_wait_secs)s or coalesced into a ring already in flight for this inbox; the steer is durably recorded at $INBOX_RECORD and $ring_retry" >&2 ;;
     esac
-    fm_send_print_outcome "$INBOX_RECORD" "$(fm_task_inbox_doorbell_word "$ring_rc")"
     exit 0
   fi
   # Slash commands open a completion popup in some TUIs (verified on codex);

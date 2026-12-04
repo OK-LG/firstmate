@@ -412,10 +412,10 @@ test_remote_announced_commit_survives_lost_transport() {
     "a lost transport after the commit must be reported as delivered"
   assert_not_contains "$err" "FM_PENDING_REPLY_EXISTING_CORR" \
     "a committed steer must not invite a resend"
-  assert_contains "$out" "fm-send: delivery=committed doorbell=ring-pending record=" \
-    "the outcome must report the commit with the doorbell outcome the lost transport never returned"
+  assert_contains "$err" "doorbell still ringing or coalesced" \
+    "the remote leg must report its detached doorbell as ring-pending"
   assert_not_contains "$out" "fm-task-inbox-committed" \
-    "the remote announcement lines must not leak into fm-send's own output"
+    "the remote announcement line must not leak into fm-send's own output"
   pend=$(pending_record "$home")
   [ -n "$pend" ] || fail "the committed marked steer must keep its pending-reply expectation"
   [ "$(grep '^phase=' "$pend" | tail -1 | cut -d= -f2-)" = awaiting_report ] \
