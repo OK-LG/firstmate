@@ -1293,7 +1293,7 @@ test_interrupted_multi_owner_poll_settles_every_owner() {
     || fail 'interrupted multi-owner poll failed'
   [ ! -s "$home/forge/calls" ] || fail 'a known terminal URL triggered a forge read'
   jq -e --slurpfile terminal "$home/data/delivery/contributions.json" '.records[0] | .observation.state == "merged"
-    and .observation == $terminal[0].records[0].observation
+    and (.observation | {head,state}) == ($terminal[0].records[0].observation | {head,state}) and .observation.checks == []
     and .error == null and .checked_at == $terminal[0].records[0].checked_at
     and .pending == [{token:"evt-1"}] and .notified == ["evt-0"]' \
     "$home/data/duplicate/contributions.json" >/dev/null \
@@ -1310,7 +1310,7 @@ test_interrupted_multi_owner_poll_settles_every_owner() {
     || fail 'interrupted multi-owner poll (errored owner) failed'
   [ ! -s "$home/forge/calls" ] || fail 'a known terminal URL triggered a forge read (errored owner)'
   jq -e --slurpfile terminal "$home/data/delivery/contributions.json" '.records[0] | .observation.state == "merged"
-    and .observation == $terminal[0].records[0].observation and .error == null' \
+    and (.observation | {head,state}) == ($terminal[0].records[0].observation | {head,state}) and .observation.checks == [] and .error == null' \
     "$home/data/duplicate/contributions.json" >/dev/null \
     || fail "an errored owner did not converge on the known terminal observation: $(cat "$home/data/duplicate/contributions.json")"
   pass 'a retry converges every owner whose saved row is not terminal, keeping its own acknowledgement state'
@@ -1543,7 +1543,8 @@ test_unmeasured_url_does_not_starve_the_tail() {
     for task in closed-two late-owner; do
       jq -e --slurpfile prior "$home/terminal.json" '.records[0] | .error == null
         and .checked_at == $prior[0].records[0].checked_at
-        and .observation == $prior[0].records[0].observation' \
+        and (.observation | {head,state}) == ($prior[0].records[0].observation | {head,state})
+        and .observation.checks == []' \
         "$home/data/$task/contributions.json" >/dev/null \
         || fail "terminal settlement or freshness changed for $task"
     done
@@ -1825,6 +1826,97 @@ test_many_reviews_stay_readable() {
   with_home "$home" "$ROOT/bin/fm-contributions.sh" pending | jq -e 'length == 59' >/dev/null \
     || fail 'the acknowledgement did not persist in the many-review record'
   pass 'a many-review PR stores only classified review fields and stays readable'
+}
+
+# A home whose worker merges many PRs: every merged record keeps its full
+# check-run history until the task's file passes the 1 MiB read cap.
+bulky_settled_records() { # home task count
+  local home=$1 task=$2 count=$3
+  mkdir -p "$home/data/$task"
+  jq -n --arg task "$task" --arg head "$HEAD_A" --arg at "$NOW" --argjson count "$count" '
+    {schema:"fm-contributions.v1",task:$task,records:[range(1; $count + 1) as $n
+      | {url:("https://github.com/o/r/pull/" + ($n + 100 | tostring)),kind:"pr",checked_at:$at,error:null,
+         pending:[],notified:[],seen:[range(0; 20) | "comment:\(.):\($at):"],verdict:null,
+         observation:{head:$head,state:"merged",draft:false,mergeable:"unknown",can_merge:true,review_decision:"APPROVED",
+           reviews:[{id:($n * 10),state:"COMMENTED",submitted_at:$at,commit_id:$head,user:{login:"bot"}},
+             {id:($n * 10 + 1),state:"APPROVED",submitted_at:$at,commit_id:$head,user:{login:"maintainer"}}],
+           events:[{token:"comment:1:\($at):",type:"comment",source:"https://github.com/o/r/pull/1#issuecomment-1",
+             head:null,author:"maintainer",body:("x" * 400)}],
+           absent_checks:["gone-lane"],
+           checks:[range(0; 150) as $c | {name:("lane-\($c % 30)"),id:($n * 1000 + $c),status:"completed",
+             conclusion:"success",started_at:("2026-09-16T07:" + ($c / 30 | floor | tostring | if length == 1 then "0" + . else . end) + ":00Z")}]}}]}
+    | .records[0].verdict = {head:$head,source:"https://github.com/o/r/pull/101#issuecomment-5",actor:"nobody",summary:"landed as agreed"}
+    | .records[1].retired = {actor:"captain",reason:"repository deleted",at:$at}
+    | .records[2].observation.state = "closed"
+    | .records[2].pending = [{token:"closed",type:"closed",source:.records[2].url,head:$head,body:"PR closed without merging"}]
+    | .records[2].seen += ["closed"]
+    | .records[2].notified = ["closed"]' > "$home/data/$task/contributions.json"
+}
+
+test_over_cap_settled_records_become_readable() {
+  local home out size
+  home=$(new_home over-cap-settled)
+  forge_home "$home"
+  bulky_settled_records "$home" busy 80
+  cp "$home/data/busy/contributions.json" "$home/before.json"
+  [ "$(wc -c < "$home/before.json")" -gt 1048576 ] || fail 'the settled-history fixture no longer exceeds the record cap'
+  with_home "$home" "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input > "$home/input.json" \
+    || fail 'could not collect over-cap contribution input'
+  with_home "$home" "$ROOT/bin/fm-contributions.sh" snapshot "$home/input.json" | jq -e '.unreadable_records == 1' >/dev/null \
+    || fail 'an over-cap fixture was readable before any locked read'
+  out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" poll) || fail 'poll of an over-cap settled record failed'
+  case "$out" in *unreadable*) fail "the over-cap settled record stayed unreadable: $out" ;; esac
+  size=$(wc -c < "$home/data/busy/contributions.json" | tr -d ' ')
+  [ "$size" -lt 131072 ] || fail "compacted settled history still holds $size bytes"
+  jq -e --slurpfile before "$home/before.json" '
+    $before[0] as $b
+    | .task == "busy" and (.records | map(.url)) == ($b.records | map(.url))
+    and ([.records[] | {url,kind,checked_at,error,verdict,retired,pending,notified,
+          head:.observation.head,state:.observation.state,draft:.observation.draft,
+          mergeable:.observation.mergeable,can_merge:.observation.can_merge,
+          review_decision:.observation.review_decision}]
+      == [$b.records[] | {url,kind,checked_at,error,verdict,retired,pending,notified,
+          head:.observation.head,state:.observation.state,draft:.observation.draft,
+          mergeable:.observation.mergeable,can_merge:.observation.can_merge,
+          review_decision:.observation.review_decision}])
+    and all(.records[]; .observation.checks == [] and .observation.events == []
+      and .observation.absent_checks == []
+      and (.observation.reviews | length == 1 and .[0].state == "APPROVED" and .[0].user.login == "maintainer"))
+    and .records[0].verdict.summary == "landed as agreed" and .records[1].retired.reason == "repository deleted"
+    and .records[2].seen == ["closed"] and all(.records[3:][]; .seen == [])' \
+    "$home/data/busy/contributions.json" >/dev/null \
+    || fail "compaction lost verdict, ownership or signal evidence: $(jq -c '.records[0:3]' "$home/data/busy/contributions.json")"
+  with_home "$home" "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input > "$home/input.json" \
+    || fail 'could not collect compacted contribution input'
+  out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" snapshot "$home/input.json" --all) \
+    || fail 'could not project the compacted record'
+  printf '%s' "$out" | jq -e '.unreadable_records == 0 and .known == 80
+    and ([.rows[] | select(.tasks == ["busy"])] | length) == 79
+    and all(.rows[] | select(.tasks == ["busy"]); .final and .checked and .actor == "nobody")
+    and ([.rows[] | select(.url == "https://github.com/o/r/pull/101") | .verdict.head] == ["'"$HEAD_A"'"])' >/dev/null \
+    || fail "the compacted settled records did not project as final: $out"
+  with_home "$home" "$ROOT/bin/fm-contributions.sh" pending | jq -e 'length == 1 and .[0].token == "closed"' >/dev/null \
+    || fail 'the unacknowledged closure signal did not survive compaction'
+  pass 'an over-cap file of settled PRs is compacted on the next poll and keeps its evidence'
+}
+
+test_compaction_leaves_open_records_unchanged() {
+  local home
+  home=$(new_home over-cap-open)
+  bulky_settled_records "$home" busy 80
+  # An open record carrying the same bulky history must keep all of it.
+  mutate_record "$home" busy '.records[3].observation.state = "open" | .records[4].error = "forge observation unavailable: down"'
+  cp "$home/data/busy/contributions.json" "$home/before.json"
+  [ "$(wc -c < "$home/before.json")" -gt 1048576 ] || fail 'the open-record fixture no longer exceeds the record cap'
+  with_home "$home" "$ROOT/bin/fm-contributions.sh" enroll busy https://github.com/o/r/pull/999 \
+    || fail 'a locked read refused the over-cap record'
+  jq -e --slurpfile before "$home/before.json" '
+    (.records | length) == 81 and .records[3] == $before[0].records[3] and .records[4] == $before[0].records[4]
+    and (.records[3].observation.checks | length) == 150 and (.records[3].seen | length) == 20
+    and .records[5].observation.checks == [] and .records[80].url == "https://github.com/o/r/pull/999"' \
+    "$home/data/busy/contributions.json" >/dev/null \
+    || fail 'compaction changed an open or error-stamped record'
+  pass 'compaction leaves open and error-stamped records byte-for-byte unchanged'
 }
 
 # The 19-hour incident: a reviewer's inline comment was acknowledged while the
@@ -2322,7 +2414,7 @@ test_settled_task_gets_no_closed_event_for_its_other_pr() {
 }
 
 failures=0
-for test_name in test_forge_settlement_defers_while_the_task_is_busy test_settled_task_gets_no_closed_event_for_its_other_pr test_forge_release_waits_for_an_attended_session test_forge_release_waits_for_the_away_record_lock test_forge_policy_survives_a_follow_up_pr_link test_closed_pr_is_reported_only_to_open_captain_holds test_late_linked_hold_gets_its_own_closed_event_once test_forge_hold_settlement_retry test_forge_hold_settlement_rejects_uncertain_evidence test_forge_settles_only_declared_holds test_forge_hold_policy_guards test_actor_coverage test_stale_verdict test_unchecked_is_not_silence test_newest_check_has_no_verdict test_comment_wake test_review_wake test_inline_wake test_review_bot_inline_wake test_review_bot_watching_is_opt_in test_review_bot_allowlist_is_configurable test_ready_issue_wake test_fresh_issue_requires_maintainer test_missing_lane_remains_missing test_partial_freshness_keeps_measured_rows test_malformed_record_cannot_prove_silence test_issue_timeline_and_exact_ack test_verdict_retains_judged_head test_verdict_actor_values_are_discoverable test_observed_replacement_refreshes_verdict test_unobserved_head_leaves_verdict_unknown test_away_yolo_is_fleet_work test_away_yolo_cross_home_is_fleet_work test_retired_and_unsupported_coverage test_unsupported_forge_is_not_fleet_work test_held_unsupported_forge_is_not_captain_work test_unsupported_poll_is_silent_and_clears_legacy_errors test_legacy_cleanup_preserves_supported_failure test_shared_contribution_signal_wakes_once test_watcher_keeps_diagnostics_separate_from_contribution_wakes test_expired_child_unsupported_forge_stays_unmeasured test_watcher_surfaces_new_contribution_once test_home_summary_coverage test_unreadable_pending_is_not_empty test_record_task_identity_matches_dirname_basename test_read_only_views_create_no_state test_budget_refusal_between_calls test_budget_bounded_call_timeout test_genuine_failure_near_deadline_is_unavailable test_http_500_once_retries_without_waking test_http_500_twice_records_the_failed_read test_http_404_is_not_retried test_real_gh_errors_drive_retry_and_summary test_next_url_does_not_inherit_a_forge_diagnostic test_shared_url_observed_once test_terminal_contribution_settles test_late_owner_inherits_terminal_observation test_interrupted_multi_owner_poll_settles_every_owner test_done_task_open_pr_still_observed test_many_settled_records_keep_the_poll_inside_the_check_bound test_many_settled_records_beside_a_malformed_one_keep_the_poll_inside_the_check_bound test_record_without_trailing_newline_does_not_join_its_neighbour test_records_beyond_one_read_batch_are_all_read test_reservation_defers_later_url_when_fifteen_seconds_do_not_remain test_three_second_pr_reads_complete_fresh_in_one_cycle test_slow_read_deadline_kill_is_budget_refusal test_unmeasured_url_does_not_starve_the_tail test_budget_is_cut_down_to_the_watcher_check_bound test_arm_plumbs_a_configured_budget_into_the_check_shim test_unavailable_forge_records_error_and_wakes_once_per_episode test_late_owner_keeps_failure_episode_suppressed test_retire_ends_observation_of_a_gone_contribution test_late_owner_of_a_retired_final_contribution_is_not_retired test_retire_is_idempotent_and_refuses_unknown_pairs test_unanswered_thread_is_raised_again_under_hold test_resolved_thread_is_answered test_reply_rules test_reply_age_is_configurable_and_validated test_closed_pull_request_drops_its_threads test_unanswered_reraise_is_off_unless_configured test_arm_plumbs_the_reply_age_into_the_check_shim test_many_reviews_stay_readable; do
+for test_name in test_forge_settlement_defers_while_the_task_is_busy test_settled_task_gets_no_closed_event_for_its_other_pr test_forge_release_waits_for_an_attended_session test_forge_release_waits_for_the_away_record_lock test_forge_policy_survives_a_follow_up_pr_link test_closed_pr_is_reported_only_to_open_captain_holds test_late_linked_hold_gets_its_own_closed_event_once test_forge_hold_settlement_retry test_forge_hold_settlement_rejects_uncertain_evidence test_forge_settles_only_declared_holds test_forge_hold_policy_guards test_actor_coverage test_stale_verdict test_unchecked_is_not_silence test_newest_check_has_no_verdict test_comment_wake test_review_wake test_inline_wake test_review_bot_inline_wake test_review_bot_watching_is_opt_in test_review_bot_allowlist_is_configurable test_ready_issue_wake test_fresh_issue_requires_maintainer test_missing_lane_remains_missing test_partial_freshness_keeps_measured_rows test_malformed_record_cannot_prove_silence test_issue_timeline_and_exact_ack test_verdict_retains_judged_head test_verdict_actor_values_are_discoverable test_observed_replacement_refreshes_verdict test_unobserved_head_leaves_verdict_unknown test_away_yolo_is_fleet_work test_away_yolo_cross_home_is_fleet_work test_retired_and_unsupported_coverage test_unsupported_forge_is_not_fleet_work test_held_unsupported_forge_is_not_captain_work test_unsupported_poll_is_silent_and_clears_legacy_errors test_legacy_cleanup_preserves_supported_failure test_shared_contribution_signal_wakes_once test_watcher_keeps_diagnostics_separate_from_contribution_wakes test_expired_child_unsupported_forge_stays_unmeasured test_watcher_surfaces_new_contribution_once test_home_summary_coverage test_unreadable_pending_is_not_empty test_record_task_identity_matches_dirname_basename test_read_only_views_create_no_state test_budget_refusal_between_calls test_budget_bounded_call_timeout test_genuine_failure_near_deadline_is_unavailable test_http_500_once_retries_without_waking test_http_500_twice_records_the_failed_read test_http_404_is_not_retried test_real_gh_errors_drive_retry_and_summary test_next_url_does_not_inherit_a_forge_diagnostic test_shared_url_observed_once test_terminal_contribution_settles test_late_owner_inherits_terminal_observation test_interrupted_multi_owner_poll_settles_every_owner test_done_task_open_pr_still_observed test_many_settled_records_keep_the_poll_inside_the_check_bound test_many_settled_records_beside_a_malformed_one_keep_the_poll_inside_the_check_bound test_record_without_trailing_newline_does_not_join_its_neighbour test_records_beyond_one_read_batch_are_all_read test_reservation_defers_later_url_when_fifteen_seconds_do_not_remain test_three_second_pr_reads_complete_fresh_in_one_cycle test_slow_read_deadline_kill_is_budget_refusal test_unmeasured_url_does_not_starve_the_tail test_budget_is_cut_down_to_the_watcher_check_bound test_arm_plumbs_a_configured_budget_into_the_check_shim test_unavailable_forge_records_error_and_wakes_once_per_episode test_late_owner_keeps_failure_episode_suppressed test_retire_ends_observation_of_a_gone_contribution test_late_owner_of_a_retired_final_contribution_is_not_retired test_retire_is_idempotent_and_refuses_unknown_pairs test_unanswered_thread_is_raised_again_under_hold test_resolved_thread_is_answered test_reply_rules test_reply_age_is_configurable_and_validated test_closed_pull_request_drops_its_threads test_unanswered_reraise_is_off_unless_configured test_arm_plumbs_the_reply_age_into_the_check_shim test_many_reviews_stay_readable test_over_cap_settled_records_become_readable test_compaction_leaves_open_records_unchanged; do
   ( "$test_name" ) || failures=$((failures + 1))
 done
 [ "$failures" -eq 0 ] || fail "$failures contribution regressions"

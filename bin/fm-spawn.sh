@@ -5928,8 +5928,15 @@ opencode2_wait_for_delivery() {
 # verdict is known to coexist with an unanswered dialog: a busy verdict counts
 # only when the path was pre-registered or the dialog has been seen and
 # answered; on an unregistered path it keeps polling for the dialog instead.
+# A status line the agent appended after the launch is the second, independent
+# proof under the same ordering rule: a short first turn can start and settle
+# between two polls, so the pinned busy row alone can miss an agent that has
+# already read its brief and reported. Nothing else appends to the status file
+# between the launch and this gate (the gate's own failure line is written only
+# after it gives up), so a launch that never starts still fails.
 AGY_TRUST_DIALOG='Do you trust the contents of this project?'
 AGY_TRUST_ANSWERED=0
+AGY_STATUS_BASELINE=0
 
 agy_capture() {
   fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
@@ -5946,6 +5953,19 @@ agy_pane_is_working() {  # <plain-pane-capture>
   return 1
 }
 
+# Byte size of the task's status file, or 0 when it does not exist yet.
+agy_status_size() {
+  local size
+  size=$(wc -c <"$STATE/$ID.status" 2>/dev/null) || size=0
+  printf '%s' "$((size + 0))"
+}
+
+# Whether the status file gained a non-blank line since the launch baseline.
+agy_status_advanced() {
+  [ "$(agy_status_size)" -gt "$AGY_STATUS_BASELINE" ] || return 1
+  tail -c "+$((AGY_STATUS_BASELINE + 1))" "$STATE/$ID.status" 2>/dev/null | grep -q '[^[:space:]]'
+}
+
 agy_wait_for_working() {
   local pane i=0 max=${FM_AGY_READY_POLLS:-60} interval=${FM_AGY_POLL_INTERVAL:-0.5}
   while [ "$i" -lt "$max" ]; do
@@ -5957,6 +5977,7 @@ agy_wait_for_working() {
       fi
     elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ] || [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
       agy_pane_is_working "$pane" && return 0
+      agy_status_advanced && return 0
     fi
     i=$((i + 1))
     [ "$i" -ge "$max" ] || sleep "$interval"
@@ -6428,6 +6449,19 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: could not retire $RELAUNCH_PRIOR_HARNESS wiring for task $ID; refusing to arm the replacement" >&2
     exit 1
   }
+  # The old agent is already proven stopped, so its busy generation belongs to
+  # no running agent. fm-control retires it only on the path where it stopped
+  # the agent itself; an agent found already stopped leaves its last record
+  # behind. A replacement that arms a fresh generation below replaces it, but
+  # one that arms nothing (agy, grok, rovo, muse, kimi) would otherwise inherit
+  # it: the classifier then reads that record as a source mismatch and never
+  # reaches the replacement's own pane signal.
+  if [ -e "$STATE_REAL/$ID.busy-gen" ] || [ -e "$STATE_REAL/$ID.busy-state" ]; then
+    "$FM_ROOT/bin/fm-busy-event.sh" retire "$STATE_REAL" "$ID" --current-gen || {
+      echo "error: could not retire the previous busy-state generation for task $ID; refusing to launch a replacement that would inherit it" >&2
+      exit 1
+    }
+  fi
 fi
 if [ "$HARNESS" = polytoken ] && [ "$RAW_LAUNCH" -eq 0 ]; then
   fm_polytoken_require_hooks_free "$WT" || exit 1
@@ -8109,6 +8143,7 @@ else
       sleep 0.2
     done
   }
+  [ "$HARNESS" != agy ] || AGY_STATUS_BASELINE=$(agy_status_size)
   SPAWN_LAUNCH_SENT=1
   # errexit is on here: a failed send still exits, and Orca source mode first
   # removes the credential-bearing file the pane never received.

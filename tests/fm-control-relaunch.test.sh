@@ -80,6 +80,12 @@ case "${1:-}" in
       printf '%s\n' "$payload" >> "$D/literal"
       case "$payload" in
         /exit|/quit)
+          # picker-on-exit models Claude with a background task: the
+          # submitting Enter opens its exit picker instead of exiting.
+          if [ -f "$D/picker-on-exit" ]; then
+            : > "$D/exit-typed"
+            exit 0
+          fi
           printf 'zsh' > "$D/command"
           [ -z "${FM_FAKE_EXIT_TRANSPORT_FAIL_AFTER_STOP:-}" ] || exit 1
           ;;
@@ -91,6 +97,20 @@ case "${1:-}" in
     else
       printf '%s\n' "$payload" >> "$D/keys"
       case "$payload" in
+        Enter)
+          if [ -f "$D/picker" ]; then
+            # The picker's selected row is Exit and stop tasks. picker-stuck
+            # models an agent that does not exit after it is confirmed.
+            if [ ! -f "$D/picker-stuck" ]; then
+              rm -f "$D/picker"
+              printf 'zsh' > "$D/command"
+            fi
+          elif [ -f "$D/exit-typed" ]; then
+            rm -f "$D/exit-typed"
+            : > "$D/picker"
+          fi
+          ;;
+        Escape) rm -f "$D/picker" ;;
         'export GOTMPDIR='*)
           if [ -n "${FM_FAKE_TRACE_PREPARE:-}" ]; then
             : > "$FM_FAKE_TRACE_PREPARE"
@@ -119,6 +139,12 @@ case "${1:-}" in
     printf 'fakepane\n'; exit 0 ;;
   capture-pane)
     [ -z "${FM_FAKE_COMPOSER_READ_FAIL:-}" ] || exit 1
+    if [ -f "$D/picker" ]; then
+      printf '%s\n' 'Background work is running' '❯ 1. Exit and stop tasks' \
+        'The following will stop when you exit:' 'shell · sleep 300' \
+        '  2. Move to background and exit' '  3. Stay' 'Enter to confirm · Esc to cancel'
+      exit 0
+    fi
     if [ -s "$D/composer" ]; then
       printf '╭────╮\n│ %s  │\n╰────╯\n' "$(cat "$D/composer")"
     else
@@ -2205,6 +2231,95 @@ test_prepublication_abort_retires_replacement_wiring_and_busy_state() {
   pass "fm-spawn relaunch: prepublication abort removes replacement state"
 }
 
+# A Claude worker with a background task answers /exit with its exit picker.
+# The relaunch has already decided to stop it, so it confirms the selected
+# Exit and stop tasks row instead of refusing and leaving the worker parked.
+test_relaunch_answers_the_claude_exit_picker() {
+  local dir out rc enters
+  dir=$(new_case exitpicker rl80)
+  add_ship_task "$dir" rl80 claude
+  : > "$dir/fake/picker-on-exit"
+  out=$(run_control "$dir" rl80 relaunch --note "move off the picker"); rc=$?
+  expect_code 0 "$rc" "a relaunch that meets the exit picker should answer it and succeed"$'\n'"$out"
+  [ ! -e "$dir/fake/picker" ] || fail "the exit picker must not be left open"
+  enters=$(grep -c '^Enter$' "$dir/fake/keys" || true)
+  [ "$enters" -ge 2 ] || fail "the picker should receive one confirming Enter after the submitting one, got $enters"
+  ! grep -qx Escape "$dir/fake/keys" || fail "a confirmed picker must not also be cancelled"
+  [ "$(journal_field "$dir" rl80 phase)" = complete ] \
+    || fail "the relaunch through the picker should complete, got $(journal_field "$dir" rl80 phase)"
+  [ "$(journal_field "$dir" rl80 exit_result)" = stopped ] \
+    || fail "the old agent should be recorded as stopped through the picker"
+  assert_contains "$out" "relaunched rl80 harness=claude" "the relaunch should report the replacement"
+  pass "fm-control relaunch: the Claude exit picker is answered with Exit and stop tasks"
+}
+
+# When the agent still does not stop after the picker is answered, the
+# relaunch fails while the old agent runs. It must not leave that agent parked
+# on the picker: the rollback cancels it so the old agent keeps working.
+test_failed_relaunch_cancels_the_claude_exit_picker() {
+  local dir out rc before after
+  dir=$(new_case exitpickerstuck rl81)
+  add_ship_task "$dir" rl81 claude
+  : > "$dir/fake/picker-on-exit"
+  : > "$dir/fake/picker-stuck"
+  before=$(cat "$dir/home/data/rl81/brief.md")
+  out=$(run_control "$dir" rl81 relaunch --note "the picker will not close"); rc=$?
+  expect_code 1 "$rc" "a relaunch whose old agent survives the picker should fail"$'\n'"$out"
+  [ ! -e "$dir/fake/picker" ] || fail "a rolled-back relaunch must not leave the exit picker open"
+  [ "$(tail -n 1 "$dir/fake/keys")" = Escape ] \
+    || fail "the rollback should cancel the picker with Escape, got keys: $(tr '\n' ' ' < "$dir/fake/keys")"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "the old agent should still be running"
+  [ "$(journal_field "$dir" rl81 exit_dialog)" = cancelled ] \
+    || fail "the journal should record the cancelled picker, got '$(journal_field "$dir" rl81 exit_dialog)'"
+  assert_contains "$out" "exit dialog was cancelled so it keeps working" \
+    "the failure should say the picker was cancelled"
+  after=$(cat "$dir/home/data/rl81/brief.md")
+  [ "$before" = "$after" ] || fail "the old agent's instructions should be restored"
+  pass "fm-control relaunch: a rolled-back relaunch cancels the Claude exit picker"
+}
+
+# A plain exit still refuses the picker and types nothing into it.
+test_plain_exit_still_refuses_the_claude_exit_picker() {
+  local dir out rc
+  dir=$(new_case exitpickerplain rl82)
+  add_ship_task "$dir" rl82 claude
+  : > "$dir/fake/picker-on-exit"
+  out=$(run_control "$dir" rl82 exit); rc=$?
+  expect_code 1 "$rc" "a plain exit should refuse the picker"$'\n'"$out"
+  assert_contains "$out" "blocked on a prompt: Claude background-task exit picker" \
+    "the refusal should name the picker"
+  [ "$(grep -c '^Enter$' "$dir/fake/keys" || true)" -eq 1 ] \
+    || fail "a plain exit must send only the submitting Enter"
+  pass "fm-control exit: a plain exit still refuses the Claude exit picker"
+}
+
+# An agent found already stopped is not retired by the stop step, so its last
+# busy record survives. A replacement that arms no record of its own must not
+# inherit it: the classifier would read it as a source mismatch forever.
+test_relaunch_retires_an_already_stopped_agents_busy_record() {
+  local dir out rc gen
+  dir=$(new_case stalebusy rl83)
+  add_ship_task "$dir" rl83 claude
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/home/state" rl83)
+  printf 'busy_gen=%s\n' "$gen" >> "$dir/home/state/rl83.meta"
+  "$ROOT/bin/fm-busy-event.sh" apply "$dir/home/state" rl83 idle --gen "$gen" \
+    --source claude-hook --event session-end \
+    || fail "the case could not record the old agent's last busy event"
+  grep -q 'source=claude-hook event=session-end' "$dir/home/state/rl83.busy-state" \
+    || fail "the case must start with the old agent's session-end record"
+  printf 'zsh' > "$dir/fake/command"
+  printf 'grok' > "$dir/fake/becomes"
+  out=$(run_control "$dir" rl83 relaunch --harness grok --note "move to an unarmed harness"); rc=$?
+  expect_code 0 "$rc" "relaunching an already-stopped agent should succeed"$'\n'"$out"
+  [ "$(journal_field "$dir" rl83 exit_result)" = already-stopped ] \
+    || fail "the case must exercise the already-stopped path"
+  [ ! -e "$dir/home/state/rl83.busy-gen" ] \
+    || fail "the previous incarnation's busy generation should be retired"
+  [ ! -e "$dir/home/state/rl83.busy-state" ] \
+    || fail "the previous incarnation's busy record should be removed"
+  pass "fm-spawn relaunch: an already-stopped agent's busy record does not survive into an unarmed replacement"
+}
+
 test_journal_records_the_checkpoint_it_proved() {
   local dir head
   dir=$(new_case journal rl14)
@@ -3319,6 +3434,10 @@ test_post_publication_launch_failure_keeps_the_new_record
 test_stop_transport_failure_reconciles_a_dead_agent
 test_complete_journal_failure_rolls_back_from_durable_phase
 test_prepublication_abort_retires_replacement_wiring_and_busy_state
+test_relaunch_answers_the_claude_exit_picker
+test_failed_relaunch_cancels_the_claude_exit_picker
+test_plain_exit_still_refuses_the_claude_exit_picker
+test_relaunch_retires_an_already_stopped_agents_busy_record
 test_journal_records_the_checkpoint_it_proved
 test_secondmate_relaunch_checkpoints_child_work_and_spares_the_charter
 test_secondmate_relaunch_refuses_an_unmarked_home

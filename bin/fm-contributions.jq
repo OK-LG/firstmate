@@ -67,6 +67,20 @@ def known($input; $saved):
   | map(select(. as $pair | any($retired[]; . == $pair) | not));
 def latest_checks:
   group_by(.name) | map(sort_by([(.started_at // ""),(.id // 0)]) | last);
+# The newest decisive review per reviewer, the only reviews a row projects.
+def decisive_reviews:
+  [.[] | select(.state != "COMMENTED")] | group_by(.user.login) | map(sort_by([.submitted_at,.id]) | last);
+# A final record is never re-read, so its check and event history only spends
+# the record cap. Keep the head, state, verdict, decisive reviews, retired
+# provenance, pending signals and the tokens they or a closure still need.
+def compact_final:
+  if .error == null and (.observation.state | IN("merged","closed")) then
+    ([.pending[].token] + ["closed"]) as $kept
+    | .observation |= (.checks = [] | .events = [] | .reviews |= decisive_reviews
+        | if has("absent_checks") then .absent_checks = [] else . end)
+    | .seen |= map(select(IN($kept[])))
+    | if has("threads") then .threads = [] else . end
+  else . end;
 def projected($input; $saved; $now; $max_age):
   known($input; $saved) as $known
   | [$known[] as $k
