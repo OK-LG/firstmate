@@ -50,6 +50,16 @@
 # outcome on this plane: "did the doorbell land" is no longer the question -
 # "was the message acted on" is, and that is answered asynchronously for an
 # ordinary record by the worker's acknowledgement move into handled/.
+# The doorbell never holds the send open: it rings through
+# fm_task_inbox_ring_bounded (bin/fm-task-inbox-lib.sh "Committed-first
+# ring"), whose bound, follow-up ringer, and per-inbox coalescing keep a
+# loaded or locked backend from delaying or failing a committed steer, with
+# the watcher's re-ring ladder as the backstop. A delivered inbox-plane send
+# prints one stdout line,
+# "fm-send: delivery=committed doorbell=<rung|ring-pending|endpoint-exited> record=<path>",
+# where ring-pending means a later ring owns the doorbell, never that the
+# steer may be lost. A busy delivery or metadata lock makes the send wait up
+# to FM_TASK_INBOX_LOCK_WAIT_SECS seconds (default 60 here) instead of refusing.
 # bin/fm-task-inbox-lib.sh owns the record format, doorbell line, and retry and
 # escalation policy for ordinary and fire-and-forget records.
 # On pane backends, the composer pre-check before the ring is ADVISORY only: when
@@ -134,7 +144,12 @@
 # locally: leg exit 0 means durably recorded (fm-send then exits 0, marks the
 # pending-reply expectation delivered, and closes any --resolve-key
 # decisions), and any real remote failure fails loudly with the remote leg's
-# own stderr attached. Transport loss (ssh exit 255) means completion unknown,
+# own stderr attached. The leg announces its committed record on stdout before
+# it rings (fm_task_inbox_announce_committed), and an announced commit is
+# delivery whatever the transport's exit status, so a remote doorbell slower
+# than the budget or a connection lost during it cannot leave a committed
+# steer unconfirmed; only a leg that announced nothing, such as one from an
+# older code root, takes the transport-loss contract below. Transport loss (ssh exit 255) means completion unknown,
 # so fm-send retries the identical leg once - safe because the remote write
 # deduplicates the same request onto the same record - and a still-lost
 # transport exits nonzero while preserving a reply-bearing marked request's
@@ -280,6 +295,12 @@ fi
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-task-inbox-lib.sh
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+
+# A busy delivery or metadata lock makes a steer wait, not fail: under load
+# another send's remote transport or a parking step can hold one longer than
+# the inbox library's short default, and a refused send is a lost message for
+# any caller that does not retry. An explicit setting still wins.
+FM_TASK_INBOX_LOCK_WAIT_SECS=${FM_TASK_INBOX_LOCK_WAIT_SECS:-60}
 
 FM_GUARD_CONTINUE_LINE='This is a supervision warning only; the requested message WILL still be sent.' "$SCRIPT_DIR/fm-guard.sh" || true
 
@@ -680,6 +701,13 @@ fm_send_resend_exe() {
   printf '%q' "$SCRIPT_DIR/fm-send.sh"
 }
 
+# The inbox plane's per-send outcome, one stdout line: the record is committed,
+# and the doorbell is rung, ring-pending, or endpoint-exited
+# (fm_task_inbox_doorbell_word owns the words).
+fm_send_print_outcome() { # <record> <doorbell-word>
+  printf 'fm-send: delivery=committed doorbell=%s record=%s\n' "$2" "$1"
+}
+
 # Close-note body for --resolve-key. Ordinary keys keep answered: <excerpt>.
 # A pending-reply-* key uses the owning library's vocabulary so the reserved-key
 # fold actually closes it (fm_pending_reply_close_note_for_key).
@@ -1075,17 +1103,39 @@ else
     # retry that would only wait out the same busy remote queue again. (A
     # remote job's own timeout also relays as 124; treating it as unconfirmed
     # stays safe because the remote enqueue deduplicates.)
-    printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" --stdin \
-      "$TARGET_REMOTE_ID" fm-remote-secondmate-control.sh send-stdin "${REMOTE_SEND_ARGS[@]}" || remote_rc=$?
-    if [ "$remote_rc" -eq 124 ]; then
+    # The remote leg announces its committed record on stdout before it rings
+    # (fm_task_inbox_announce_committed), so an announced commit is delivery
+    # whatever the transport did afterwards: a doorbell that outlived the
+    # budget or a connection lost during the ring cannot turn a committed
+    # record into an unconfirmed send. A leg from an older code root announces
+    # nothing and keeps the exit-status contract below.
+    REMOTE_OUT=
+    fm_send_remote_attempt() {
+      local out rc=0
+      out=$(printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" --stdin \
+        "$TARGET_REMOTE_ID" fm-remote-secondmate-control.sh send-stdin "${REMOTE_SEND_ARGS[@]}") || rc=$?
+      REMOTE_OUT="${REMOTE_OUT}${out}"$'\n'
+      return "$rc"
+    }
+    fm_send_remote_attempt || remote_rc=$?
+    remote_first_rc=$remote_rc
+    REMOTE_RECORD=$(fm_task_inbox_committed_record <<<"$REMOTE_OUT") || REMOTE_RECORD=
+    if [ -z "$REMOTE_RECORD" ] && [ "$remote_rc" -eq 124 ]; then
       remote_completion_unknown=1
-    elif [ "$remote_rc" -eq 255 ]; then
+    elif [ -z "$REMOTE_RECORD" ] && [ "$remote_rc" -eq 255 ]; then
       remote_completion_unknown=1
       remote_rc=0
-      printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" --stdin \
-        "$TARGET_REMOTE_ID" fm-remote-secondmate-control.sh send-stdin "${REMOTE_SEND_ARGS[@]}" || remote_rc=$?
+      fm_send_remote_attempt || remote_rc=$?
+      remote_first_rc=$remote_rc
+      REMOTE_RECORD=$(fm_task_inbox_committed_record <<<"$REMOTE_OUT") || REMOTE_RECORD=
     fi
     fm_lock_release "$REMOTE_META_LOCK"
+    fm_task_inbox_strip_announcements <<<"$REMOTE_OUT" | sed '/^$/d'
+    if [ -n "$REMOTE_RECORD" ] && [ "$remote_rc" -ne 0 ]; then
+      echo "notice: the steer was committed to the remote inbox at $REMOTE_RECORD; the transport then ended with status $remote_first_rc during the remote doorbell, so the send counts as delivered. Do not resend." >&2
+      remote_rc=0
+      remote_completion_unknown=0
+    fi
     if [ "$remote_rc" -ne 0 ] && [ "$remote_completion_unknown" -eq 1 ]; then
       if [ -n "$FIRE_AND_FORGET_ID" ]; then
         echo "error: fire-and-forget steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (delivery-id=$FIRE_AND_FORGET_ID); retry only with the same delivery id" >&2
@@ -1133,6 +1183,8 @@ else
       fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
       fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
     fi
+    REMOTE_DOORBELL=$(fm_task_inbox_announced_doorbell <<<"$REMOTE_OUT") || REMOTE_DOORBELL=ring-pending
+    fm_send_print_outcome "${REMOTE_RECORD:-remote:$TARGET_REMOTE_ID}" "$REMOTE_DOORBELL"
     exit 0
   fi
   if [ "$INBOX_PLANE" = 1 ]; then
@@ -1225,16 +1277,22 @@ else
       fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
       fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
     fi
-    # Ring the doorbell, best-effort: no ring outcome changes the exit status,
-    # because the watcher owns loss detection from here, either through its
-    # bounded re-ring ladder or direct unavailable-endpoint recovery.
+    # Ring the doorbell, bounded: no ring outcome changes the exit status, and
+    # no ring can hold this send open past its bound, because the record is
+    # already the delivery. A ring that did not land is retried by the
+    # follow-up ringer and then by the watcher's re-ring ladder
+    # (fm_task_inbox_ring_bounded owns both).
     ring_rc=0
-    fm_task_inbox_ring "$TARGET_BACKEND" "$T" "$INBOX_RECORD" "$EXPECTED_LABEL" || ring_rc=$?
-    ring_retry="the watcher will re-ring"
+    fm_task_inbox_ring_bounded "$TARGET_BACKEND" "$T" "$INBOX_RECORD" "$EXPECTED_LABEL" || ring_rc=$?
+    if [ -n "$FIRE_AND_FORGET_ID" ]; then
+      ring_retry="the watcher will re-ring"
+    else
+      ring_retry="a follow-up ring retries with backoff, and the watcher will re-ring"
+    fi
     if [ -n "$FIRE_AND_FORGET_ID" ] \
       && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/wait-no-turns" ]; then
       case "$ring_rc" in
-      1|2)
+      1|2|4)
         if fm_task_inbox_mark_retry "$STATE" "$INBOX_TASK_ID" "$INBOX_RECORD"; then
           ring_retry="the watcher will ring it once more"
         else
@@ -1247,7 +1305,9 @@ else
     1) echo "fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at $INBOX_RECORD and $ring_retry" >&2 ;;
     2) echo "fm-send: doorbell did not reach $T; the steer is durably recorded at $INBOX_RECORD and $ring_retry" >&2 ;;
     3) echo "fm-send: doorbell not typed because the agent in $T has exited; the steer is durably recorded at $INBOX_RECORD for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane" >&2 ;;
+    4) echo "fm-send: doorbell still ringing after $(fm_task_inbox_ring_wait_secs)s or coalesced into a ring already in flight for this inbox; the steer is durably recorded at $INBOX_RECORD and $ring_retry" >&2 ;;
     esac
+    fm_send_print_outcome "$INBOX_RECORD" "$(fm_task_inbox_doorbell_word "$ring_rc")"
     exit 0
   fi
   # Slash commands open a completion popup in some TUIs (verified on codex);

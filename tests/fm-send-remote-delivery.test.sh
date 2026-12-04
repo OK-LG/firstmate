@@ -55,7 +55,9 @@ TMP_ROOT=$(cd "$TMP_ROOT" && pwd)
 # stderr), or decodes the entrypoint argv and executes the REAL host-local
 # command against the decoded remote home - with FM_FAKE_SSH_AMBIGUOUS=1
 # reporting ssh exit 255 after that execution (completion unknown, but the
-# remote leg actually ran).
+# remote leg actually ran). A run that reports 255 also loses the remote
+# stdout, as a dropped connection does, unless FM_FAKE_SSH_KEEP_STDOUT=1
+# delivers it first: the remote leg's commit announcement is then the proof.
 make_stubs() {  # <dir> -> echoes fakebin dir
   local dir=$1 fb="$1/fakebin"
   mkdir -p "$fb"
@@ -132,12 +134,16 @@ while IFS= read -r -d '' a; do rargs+=("$a"); done \
   < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$argv_b64")
 cmd=${rargs[0]}
 rc=0
-env HOME="${0%/*}/remote-account" FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
-  "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" < "$stdin_file" || rc=$?
+lost=0
 if [ "${FM_FAKE_SSH_AMBIGUOUS:-0}" = 1 ] \
   || { [ "${FM_FAKE_SSH_AFTER_AMBIGUOUS_RC:-0}" -ne 0 ] && [ "$count" -eq 1 ]; }; then
-  exit 255
+  lost=1
 fi
+out=/dev/stdout
+[ "$lost" = 0 ] || [ "${FM_FAKE_SSH_KEEP_STDOUT:-0}" = 1 ] || out=/dev/null
+env HOME="${0%/*}/remote-account" FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
+  "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" < "$stdin_file" > "$out" || rc=$?
+[ "$lost" = 0 ] || exit 255
 exit "$rc"
 SH
   chmod +x "$fb/fake-ssh"
@@ -380,6 +386,41 @@ test_remote_rerun_is_idempotent() {
   [ "$(fm_pending_reply_get "$pend" phase)" = awaiting_report ] \
     || fail "the successful resend did not restore awaiting_report: $(cat "$pend")"
   pass "fm-send remote: the printed correlation-reusing resend deduplicates onto the same record"
+}
+
+# Contract: a remote record that is committed is delivered. The remote leg
+# announces its commit on stdout before it rings, so a transport lost during
+# the remote doorbell neither retries nor reports the steer unconfirmed.
+test_remote_announced_commit_survives_lost_transport() {
+  local dir fb ssh_log home rhome rc err out count pend
+  dir="$TMP_ROOT/remote-committed"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
+  rhome=$(setup_remote_secondmate_home remote-committed)
+  home=$(setup_remote_parent_home remote-committed "$rhome")
+
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_AMBIGUOUS=1 FM_FAKE_SSH_KEEP_STDOUT=1 \
+    "$SEND" rsm "please rename the metric" >"$dir/out" 2>"$dir/err" || rc=$?
+  err=$(cat "$dir/err")
+  out=$(cat "$dir/out")
+  expect_code 0 "$rc" "an announced remote commit must count as delivered after a lost transport: $err"
+  [ "$(cat "$ssh_log.count")" = 1 ] \
+    || fail "an announced commit needs no retry, got $(cat "$ssh_log.count") attempts"
+  count=$(remote_inbox_records "$rhome" | grep -c . || true)
+  [ "$count" = 1 ] || fail "the committed steer must exist exactly once remotely, found $count"
+  assert_contains "$err" "counts as delivered" \
+    "a lost transport after the commit must be reported as delivered"
+  assert_not_contains "$err" "FM_PENDING_REPLY_EXISTING_CORR" \
+    "a committed steer must not invite a resend"
+  assert_contains "$out" "fm-send: delivery=committed doorbell=ring-pending record=" \
+    "the outcome must report the commit with the doorbell outcome the lost transport never returned"
+  assert_not_contains "$out" "fm-task-inbox-committed" \
+    "the remote announcement lines must not leak into fm-send's own output"
+  pend=$(pending_record "$home")
+  [ -n "$pend" ] || fail "the committed marked steer must keep its pending-reply expectation"
+  [ "$(grep '^phase=' "$pend" | tail -1 | cut -d= -f2-)" = awaiting_report ] \
+    || fail "a committed remote steer must be marked delivered, not unknown: $(cat "$pend")"
+  pass "fm-send remote: an announced commit is delivery even when the transport is lost during the doorbell"
 }
 
 test_remote_retry_failure_preserves_ambiguous_expectation() {
@@ -823,6 +864,7 @@ test_local_pending_does_not_close_resolve_key() {
 test_remote_large_steer_uses_stdin
 test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent
+test_remote_announced_commit_survives_lost_transport
 test_remote_retry_failure_preserves_ambiguous_expectation
 test_remote_fire_and_forget_never_arms_reply_recovery
 test_remote_send_revalidates_after_retirement_lock

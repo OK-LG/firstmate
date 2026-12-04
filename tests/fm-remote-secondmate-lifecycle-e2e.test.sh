@@ -273,7 +273,9 @@ case "${FM_FAKE_SSH_MODE:-normal}:$command_name:$command_rel" in
 esac
 case "${FM_FAKE_SSH_MODE:-normal}" in
   unreachable) exit 255 ;;
-  ambiguous) "$FM_FAKE_REMOTE_ENTRYPOINT" "$@"; exit 255 ;;
+  # The remote leg really runs, then the connection drops before its stdout
+  # (and so its commit announcement) reaches the parent.
+  ambiguous) "$FM_FAKE_REMOTE_ENTRYPOINT" "$@" >/dev/null; exit 255 ;;
   # The remote retirement really runs, then reports what its forced secondmate
   # teardown reports for a lost child slot: tests/fm-teardown.test.sh owns that
   # remote-side exit 4.
