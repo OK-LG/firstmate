@@ -1,0 +1,12 @@
+# Simulated remote home: a clone of upstream OK-LG/firstmate main
+515700fa7edff6b0db290fed56bd9e87506e7d97
+# Old local main tip 6f371956 from upstream origin (what the remote import tried):
+fatal: couldn't find remote ref 6f371956f3
+absent: cannot import 6f371956
+# New branch tip aca82cbc fetched from the host copy (same step import_home_commit runs first):
+imported aca82cbc
+remote home fast-forwarded to aca82cbc without a merge
+aca82cbc Parse only token-bearing journals in the session-start Herdr cleanup
+ab21dc8b Compact final contribution records so many merged PRs stay under the read cap
+b15ea6cd fix(bin): let relaunch pass the Claude exit picker and confirm a started agy agent
+515700fa fix(bin): read an idle Antigravity composer on Herdr as empty (#24)

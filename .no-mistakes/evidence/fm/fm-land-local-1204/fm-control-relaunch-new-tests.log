@@ -1,0 +1,5 @@
+ok - fm-control relaunch: the Claude exit picker is answered with Exit and stop tasks
+ok - fm-control relaunch: a rolled-back relaunch cancels the Claude exit picker
+ok - fm-control exit: a plain exit still refuses the Claude exit picker
+ok - fm-spawn relaunch: an already-stopped agent's busy record does not survive into an unarmed replacement
+selected new relaunch tests passed

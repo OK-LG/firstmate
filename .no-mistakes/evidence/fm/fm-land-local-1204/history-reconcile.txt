@@ -1,0 +1,12 @@
+c018bd18 -> b15ea6cd patch-id local=63b9ffcb0ff1edf5404787c915f97fb2fedcd15d rebased=63b9ffcb0ff1edf5404787c915f97fb2fedcd15d SAME
+4ed9b1c3 -> ab21dc8b patch-id local=6e131b5850deeaf3535dff5ac16f5836efaef3ca rebased=6e131b5850deeaf3535dff5ac16f5836efaef3ca SAME
+8a44f063 -> aca82cbc patch-id local=c7a7078a152998d83449202b138f54bc38dd7b74 rebased=c7a7078a152998d83449202b138f54bc38dd7b74 SAME
+6f371956 (local cherry-pick of #23) vs upstream squash f5b8308d: 28f8167be3d5331eef56bd439643ca4f7d0e83eb 28f8167be3d5331eef56bd439643ca4f7d0e83eb SAME
+upstream origin/main = 515700fa7edff6b0db290fed56bd9e87506e7d97	refs/heads/main
+branch parent chain:
+aca82cbc Parse only token-bearing journals in the session-start Herdr cleanup
+ab21dc8b Compact final contribution records so many merged PRs stay under the read cap
+b15ea6cd fix(bin): let relaunch pass the Claude exit picker and confirm a started agy agent
+515700fa fix(bin): read an idle Antigravity composer on Herdr as empty (#24)
+4e512e44 ci: split portable serial tests into fourteen shards on refreshed timings (#25)
+fast-forward of upstream main (#24 515700fa, #25 4e512e44, #23 f5b8308d included): yes
