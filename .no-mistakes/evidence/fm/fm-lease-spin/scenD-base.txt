@@ -1,0 +1,1 @@
+[base a42b7219] owner dirs before sweep: 351 (300 with dead pid, 50 with no pid dated 25 Nov, 1 with a live pid) ; sweep rc=0 in 0s ; after sweep: 351 ; live-pid owner dir kept: yes

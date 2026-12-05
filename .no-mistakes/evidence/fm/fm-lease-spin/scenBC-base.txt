@@ -1,0 +1,7 @@
+[base a42b7219] lease-command lock held during t1 guarded mutation: yes; guard markers: 
+[base a42b7219] B1 real fm-send to OTHER task t2: STILL BLOCKED after 25s
+[base a42b7219] B2 real fm-send to SAME task t1, same actor: STILL BLOCKED after 25s
+[base a42b7219] C1 branch actor claims OTHER task t2: STILL BLOCKED after 10s
+[base a42b7219] C2 branch claim of SAME task t1 during main's guarded mutation, after 3 s: waiting (no lease written); lease file: absent
+[base a42b7219] C2 after main's guard released: claim rc=0 in 1s; lease file: branch	1133733	1796504187
+[base a42b7219] C3 main fm-send to t1 now leased to branch: steer (fm-send) refused - task 't1' is leased to the branch supervision actor (state/.lease-t1)

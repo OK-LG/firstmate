@@ -1,0 +1,2 @@
+[base a42b7219] relays waiting on lock: 20/20 ; processes spawned in 10 s: 20418 ; rate: 2040/s ; owner dirs during wait: 1
+[base a42b7219] after holder release: all relays exited in 15 s ; exit codes: 00000000000000000000 ; relays that recorded their steer: 20/20 ; leftover owner dirs: 7 ; leftover guard markers: 0

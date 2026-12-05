@@ -1,0 +1,4 @@
+[head 9e85c7ff] relays waiting on lock: 20/20 ; processes spawned in 10 s: 962 ; rate: 96/s ; owner dirs during wait: 1
+[head 9e85c7ff] after holder release: all relays exited in 16 s ; exit codes: 00000000000000000000 ; relays that recorded their steer: 20/20 ; leftover owner dirs: 0 ; leftover guard markers: 0
+[head 9e85c7ff, 36 relays] relays waiting on lock: 36/36 ; processes spawned in 10 s: 1730 ; rate: 173/s ; owner dirs during wait: 1
+[head 9e85c7ff, 36 relays] after holder release: all relays exited in 17 s ; exit codes: 000000000000000000000000000000000000 ; relays that recorded their steer: 36/36 ; leftover owner dirs: 0 ; leftover guard markers: 0

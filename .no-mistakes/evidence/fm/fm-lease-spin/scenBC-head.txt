@@ -1,0 +1,7 @@
+[head 9e85c7ff] lease-command lock held during t1 guarded mutation: no; guard markers: .fm-lease-guard.t1.main.<pid> 
+[head 9e85c7ff] B1 real fm-send to OTHER task t2: finished rc=0 in 5s
+[head 9e85c7ff] B2 real fm-send to SAME task t1, same actor: finished rc=0 in 4s
+[head 9e85c7ff] C1 branch actor claims OTHER task t2: finished rc=0 in 0s
+[head 9e85c7ff] C2 branch claim of SAME task t1 during main's guarded mutation, after 3 s: waiting (no lease written); lease file: absent
+[head 9e85c7ff] C2 after main's guard released: claim rc=0 in 1s; lease file: branch	1122784	1796504120
+[head 9e85c7ff] C3 main fm-send to t1 now leased to branch: steer (fm-send) refused - task 't1' is leased to the branch supervision actor (state/.lease-t1)
