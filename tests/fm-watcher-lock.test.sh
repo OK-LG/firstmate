@@ -529,13 +529,16 @@ test_lock_single_winner_under_concurrency() {
 }
 
 # Twenty processes waiting behind one held lock must poll without forking:
-# each poll confirms the verified holder with builtins and backs off to a 1s
-# ceiling, so the only steady-state process is about one sleep per waiter per
-# second. Every external command a waiter runs goes through a counting shim,
-# and once the holder releases, every waiter acquires exactly one at a time.
+# each poll confirms the verified holder with builtins and backs off to a 0.4s
+# ceiling, so the steady-state processes are about one sleep per waiter per
+# 0.4s plus a full attempt every _FM_LOCK_WAIT_REVERIFY seconds. Polling with a
+# full attempt every 0.1s starts about 1000 processes per second here, so the
+# bound of 200 still catches that. Every external command a waiter runs goes
+# through a counting shim, and once the holder releases, every waiter acquires
+# exactly one at a time.
 test_lock_waiters_poll_without_forking() {
   local dir state lockdir shim counter name real holder i pids pid before after spawned
-  local waiters=20 window=3 per_second_bound=100 started
+  local waiters=20 window=3 per_second_bound=200 started
   dir=$(make_case lock-waiter-spawn-rate)
   state="$dir/state"
   lockdir="$state/.contend.lock"

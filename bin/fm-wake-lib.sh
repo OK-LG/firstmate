@@ -1670,22 +1670,23 @@ fm_lock_parent_gone() {  # <lockdir>
 # holds the lock under the same live pid; any change, and every
 # _FM_LOCK_WAIT_REVERIFY seconds regardless, falls back to the full attempt,
 # which owns reclaim. The retry interval starts at 0.1s, which serves short
-# critical sections, and doubles to a 1s ceiling, so a waiter behind a long
-# hold costs about one sleep process per second instead of several processes
-# every 0.1s. The helpers below share the waiting frame's _fm_wait_* locals
-# through bash dynamic scope.
+# critical sections, and doubles to a 0.4s ceiling, so a waiter behind a long
+# hold costs about one sleep process per 0.4s instead of several processes
+# every 0.1s. A wider ceiling delays the next holder by up to that ceiling
+# after each release, which pushes a freshly launched process-event runner
+# past the launch confirmation window (FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS)
+# on a loaded host. The helpers below share the waiting frame's _fm_wait_*
+# locals through bash dynamic scope.
 _FM_LOCK_WAIT_REVERIFY=5
 
 # fm_lock_backoff_sleep <delay-variable>: sleep the named variable's delay,
-# then advance it along 0.1 0.2 0.4 0.8 1 for the next poll.
+# then advance it along 0.1 0.2 0.4 for the next poll.
 fm_lock_backoff_sleep() {
   local fm_backoff_delay=${!1:-0.1}
   sleep "$fm_backoff_delay"
   case "$fm_backoff_delay" in
     0.1) fm_backoff_delay=0.2 ;;
-    0.2) fm_backoff_delay=0.4 ;;
-    0.4) fm_backoff_delay=0.8 ;;
-    *) fm_backoff_delay=1 ;;
+    *) fm_backoff_delay=0.4 ;;
   esac
   printf -v "$1" '%s' "$fm_backoff_delay"
 }
