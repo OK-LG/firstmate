@@ -33,6 +33,9 @@
 #                              so later polls suppress another escalation
 #   <task>.inbox/.retry-ring   name of a fire-and-forget record still owed its
 #                              one retry ring (fm_task_inbox_mark_retry)
+#   <task>.inbox/.ring.lock    held by the one committed-first ring in flight
+#   <task>.inbox/.ring-wanted  a writer coalesced into that ring and needs one
+#                              more ring after it (fm_task_inbox_ring_bounded)
 #
 # Record format (fm_task_inbox_write / fm_task_inbox_body):
 #   schema=fm-task-inbox.v1
@@ -83,6 +86,29 @@
 # acknowledged record drops its mark. The remote steer leg has no watcher
 # ladder and owes no retry.
 #
+# Committed-first ring (fm_task_inbox_ring_bounded): fm-send and the remote
+# send leg ring a record they have just committed through this, not through a
+# bare fm_task_inbox_ring, because a ring can block for minutes on a loaded
+# backend while the record is already the delivery. The first attempt runs in a child
+# process bounded by FM_TASK_INBOX_RING_WAIT_SECS; the writer then returns.
+# A record whose first attempt did not ring - skipped, unreached, or still
+# running at the bound - gets a detached follow-up ringer in its own process
+# group that retries after each FM_TASK_INBOX_RING_BACKOFF delay, each attempt
+# bounded the same way, and stops at the first ring that lands, at an exited
+# endpoint, or once the inbox holds no unhandled record. This holds for
+# ordinary and fire-and-forget records alike. For an ordinary record the
+# watcher's re-ring ladder above stays the backstop after that; a
+# fire-and-forget record has only the retry ring above as a further backstop.
+# Rings for one inbox coalesce: the doorbell names the whole inbox, so a writer
+# that finds a ring in flight (.ring.lock) leaves .ring-wanted and returns, and
+# the holder rings once more after it releases. A remote writer rings in
+# detached mode: it runs no inline attempt and starts the follow-up ringer
+# detached at once with an immediate first round, so its leg returns right
+# after the commit. Its parent sees the leg's stdout only when the remote job completes,
+# which is then immediately after the commit; the leg still announces the
+# commit (fm_task_inbox_announce_committed) so a transport lost after that
+# cannot make the committed record look lost.
+#
 # Inbox names containing bytes outside printable ASCII are unsupported. The
 # doorbell refuses them rather than sending terminal control bytes to a pane.
 #
@@ -95,6 +121,8 @@
 #   FM_TASK_INBOX_RING_MAX     default 3; delivery attempts before escalation
 #   FM_TASK_INBOX_SETTLE_SECS  default 0.5; pause before each composer read-back
 #   FM_TASK_INBOX_BUSY_MAX     default 2; consecutive busy-deferred due polls before escalation
+#   FM_TASK_INBOX_RING_WAIT_SECS  default 15; bound on one committed-first ring attempt
+#   FM_TASK_INBOX_RING_BACKOFF    default "5 15 30"; follow-up ringer delays in seconds
 
 _FM_TASK_INBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Both dependencies are canonical lint roots in their own right. Keep them as
@@ -111,6 +139,13 @@ FM_TASK_INBOX_RING_MAX_DEFAULT=3
 FM_TASK_INBOX_SETTLE_DEFAULT=0.5
 FM_TASK_INBOX_BUSY_MAX_DEFAULT=2
 FM_TASK_INBOX_LOCK_WAIT_DEFAULT=5
+FM_TASK_INBOX_RING_WAIT_DEFAULT=15
+FM_TASK_INBOX_RING_BACKOFF_DEFAULT='5 15 30'
+# Wanted-driven rounds one follow-up ringer may run before it stops; a burst
+# longer than this is left to the watcher's ladder.
+FM_TASK_INBOX_RING_ROUNDS=4
+# The stdout line a remote writer prints once its record is committed.
+FM_TASK_INBOX_COMMITTED_MARK='fm-task-inbox-committed'
 # Non-space characters a composer piece of our doorbell needs before it is
 # claimed as ours, verified Enters for a held doorbell, and Ctrl-U presses for
 # a held piece of one. Constants: no caller has a reason to vary them.
@@ -631,6 +666,185 @@ _fm_task_inbox_clear_own() {  # <backend> <target> <line> <expected-label>
     i=$((i + 1))
   done
   return 1
+}
+
+fm_task_inbox_ring_wait_secs() {
+  local w=${FM_TASK_INBOX_RING_WAIT_SECS:-$FM_TASK_INBOX_RING_WAIT_DEFAULT}
+  case "$w" in ''|*[!0-9]*) w=$FM_TASK_INBOX_RING_WAIT_DEFAULT ;; esac
+  if [ "${#w}" -gt 6 ] || [ "$w" -eq 0 ]; then
+    w=$FM_TASK_INBOX_RING_WAIT_DEFAULT
+  fi
+  printf '%s' "$w"
+}
+
+# The follow-up delays as whole seconds, space-separated; any malformed entry
+# falls back to the whole default schedule.
+fm_task_inbox_ring_backoff() {
+  local raw=${FM_TASK_INBOX_RING_BACKOFF:-$FM_TASK_INBOX_RING_BACKOFF_DEFAULT} d out=''
+  local -a delays=()
+  read -r -a delays <<< "$raw" || true
+  for d in ${delays[@]+"${delays[@]}"}; do
+    case "$d" in ''|*[!0-9]*) printf '%s' "$FM_TASK_INBOX_RING_BACKOFF_DEFAULT"; return 0 ;; esac
+    [ "${#d}" -le 6 ] || { printf '%s' "$FM_TASK_INBOX_RING_BACKOFF_DEFAULT"; return 0; }
+    out="$out${out:+ }$d"
+  done
+  printf '%s' "${out:-$FM_TASK_INBOX_RING_BACKOFF_DEFAULT}"
+}
+
+# A remote writer prints this on stdout as soon as its record is committed,
+# before it rings, so the parent can tell a committed record from a lost one.
+fm_task_inbox_announce_committed() {  # <record-path>
+  printf '%s %s\n' "$FM_TASK_INBOX_COMMITTED_MARK" "$1"
+}
+
+# The record path a writer announced in its captured stdout, read on stdin,
+# or fail when none.
+fm_task_inbox_committed_record() {  # < captured-stdout
+  _fm_task_inbox_marked_value "$FM_TASK_INBOX_COMMITTED_MARK"
+}
+
+# Captured stdout on stdin without the commit announcement line above.
+fm_task_inbox_strip_announcements() {  # < captured-stdout
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$FM_TASK_INBOX_COMMITTED_MARK "?*) ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done
+}
+
+_fm_task_inbox_marked_value() {  # <mark> < captured-stdout
+  local line found=''
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$1 "?*) [ -n "$found" ] || found=${line#"$1 "} ;;
+    esac
+  done
+  [ -n "$found" ] || return 1
+  printf '%s' "$found"
+}
+
+# True while <inbox-dir> holds an unhandled record.
+_fm_task_inbox_dir_has_unhandled() {  # <inbox-dir>
+  local f
+  for f in "$1"/*.msg; do
+    [ -e "$f" ] && return 0
+  done
+  return 1
+}
+
+# One fm_task_inbox_ring in a child bounded by fm_task_inbox_ring_wait_secs.
+# Returns the ring's own 0-3, or 4 when the bound was hit with the outcome
+# unknown. The child re-sources this library because fm_run_timed runs
+# commands, not functions; only the composer harness scope is shell state.
+_fm_task_inbox_ring_timed() {  # <backend> <target> <record-path> <expected-label>
+  local rc=0
+  if ! command -v fm_run_timed >/dev/null 2>&1; then
+    # shellcheck source=/dev/null
+    . "$_FM_TASK_INBOX_LIB_DIR/fm-timeout-lib.sh" || return 2
+  fi
+  # shellcheck disable=SC2016 # the child expands its own positional args
+  fm_run_timed "$(fm_task_inbox_ring_wait_secs)" \
+    env FM_COMPOSER_HARNESS="${FM_COMPOSER_HARNESS:-}" "${BASH:-bash}" -c \
+    '. "$1" || exit 2; shift; fm_task_inbox_ring "$@"' _ \
+    "$_FM_TASK_INBOX_LIB_DIR/fm-task-inbox-lib.sh" "$1" "$2" "$3" "$4" \
+    </dev/null >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0|1|2|3) return "$rc" ;;
+    124) return 4 ;;
+    *) return 2 ;;
+  esac
+}
+
+# Take the inbox's ring lock, or leave .ring-wanted for its holder and fail.
+# The wanted marker is written BEFORE the second try, and the holder re-checks
+# it AFTER releasing, so one of the two always rings after this record.
+_fm_task_inbox_ring_claim() {  # <inbox-dir>
+  if ! fm_lock_try_acquire "$1/.ring.lock"; then
+    { : > "$1/.ring-wanted"; } 2>/dev/null || true
+    fm_lock_try_acquire "$1/.ring.lock" || return 1
+  fi
+  rm -f "$1/.ring-wanted" 2>/dev/null || true
+}
+
+# Ring a just-committed record without letting the ring hold its writer open
+# (see "Committed-first ring" in the header). Returns 0 rang, 1 skipped for a
+# pending composer, 2 unreached, 3 exited endpoint - fm_task_inbox_ring's own
+# codes - or 4 ring pending: the attempt hit its bound, or a ring already in
+# flight for this inbox will cover the record. Codes 1, 2, and 4 mean a
+# follow-up ringer is retrying. With mode "detached" no
+# attempt runs inline: the ring starts detached and the return is always 4.
+fm_task_inbox_ring_bounded() {  # <backend> <target> <record-path> [expected-label] [detached]
+  local backend=$1 target=$2 rec=$3 label=${4:-} mode=${5:-} dir rc=0
+  dir=${rec%/*}
+  dir=${dir%/handled}
+  _fm_task_inbox_ring_claim "$dir" || return 4
+  if [ "$mode" = detached ]; then
+    fm_lock_release "$dir/.ring.lock" || true
+    _fm_task_inbox_ring_followup "$backend" "$target" "$rec" "$label" now
+    return 4
+  fi
+  _fm_task_inbox_ring_timed "$backend" "$target" "$rec" "$label" || rc=$?
+  fm_lock_release "$dir/.ring.lock" || true
+  case "$rc" in
+    3) ;;
+    0)
+      [ ! -e "$dir/.ring-wanted" ] \
+        || _fm_task_inbox_ring_followup "$backend" "$target" "$rec" "$label" now
+      ;;
+    *) _fm_task_inbox_ring_followup "$backend" "$target" "$rec" "$label" later ;;
+  esac
+  return "$rc"
+}
+
+# Start the follow-up ringer detached: its own process group, so a caller's
+# timeout that kills its group cannot take it down, and no inherited stdio, so
+# a caller capturing the writer's output never waits for it.
+_fm_task_inbox_ring_followup() {  # <backend> <target> <record-path> <label> <now|later>
+  _fm_task_inbox_detach _fm_task_inbox_ringer "$@"
+}
+
+_fm_task_inbox_detach() {  # <function> [args...]
+  local monitor=0
+  case $- in *m*) monitor=1 ;; esac
+  set -m
+  (
+    exec </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+    set +e
+    "$@"
+  ) &
+  [ "$monitor" = 1 ] || set +m
+}
+
+# The follow-up ringer's loop. It holds the ring lock across its attempts, so
+# writers arriving meanwhile coalesce into it; it stops at a ring that lands,
+# an exited endpoint, or an inbox with no unhandled record, and runs
+# another round only while a writer left .ring-wanted behind.
+_fm_task_inbox_ringer() {  # <backend> <target> <record-path> <label> <now|later>
+  local backend=$1 target=$2 rec=$3 label=$4 first=$5 dir round=0 d rc
+  local -a delays
+  dir=${rec%/*}
+  dir=${dir%/handled}
+  _fm_task_inbox_ring_claim "$dir" || return 0
+  while :; do
+    round=$((round + 1))
+    read -r -a delays <<< "$(fm_task_inbox_ring_backoff)" || true
+    [ "$first" = later ] || delays=(0 ${delays[@]+"${delays[@]}"})
+    first=now
+    for d in ${delays[@]+"${delays[@]}"}; do
+      sleep "$d"
+      rm -f "$dir/.ring-wanted" 2>/dev/null
+      _fm_task_inbox_dir_has_unhandled "$dir" || break
+      rc=0
+      _fm_task_inbox_ring_timed "$backend" "$target" "$rec" "$label" || rc=$?
+      case "$rc" in 0|3) break ;; esac
+    done
+    fm_lock_release "$dir/.ring.lock"
+    [ "$round" -lt "$FM_TASK_INBOX_RING_ROUNDS" ] || return 0
+    [ -e "$dir/.ring-wanted" ] || return 0
+    _fm_task_inbox_ring_claim "$dir" || return 0
+  done
 }
 
 fm_task_inbox_is_fire_and_forget() {  # <record-path>

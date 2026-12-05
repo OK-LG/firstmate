@@ -372,7 +372,7 @@ cmd_relaunch() {
 }
 
 cmd_send_body() {
-  local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 meta meta_lock
+  local id=$1 message=$2 delivery_mode=${3:-} rec meta meta_lock
   validate_id "$id"
   [ -z "$delivery_mode" ] || [ "$delivery_mode" = fire-and-forget ] || die "invalid send delivery mode"
   validate_home "$id"
@@ -392,12 +392,16 @@ cmd_send_body() {
   # transport failure lands on the existing record instead of a duplicate - so
   # the parent may safely repeat this leg. Exit 0 once the record durably
   # exists; no ring outcome changes it, because the parent transport owns any
-  # retry or reply-tracking policy from here.
+  # retry or reply-tracking policy from here. The parent sees this leg's
+  # stdout only when its remote job completes, so the leg runs no inline ring:
+  # it announces the commit and rings detached, and the job returns right
+  # after the commit (bin/fm-task-inbox-lib.sh "Committed-first ring").
   if ! rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode"); then
     fm_lock_release "$meta_lock"
     die "steering-inbox record could not be written under $CONTROL_STATE/$id.inbox"
   fi
   fm_lock_release "$meta_lock"
+  fm_task_inbox_announce_committed "$rec"
   case "$rec" in
     */handled/*)
       # The dedup landed on a record the worker already acknowledged: the
@@ -406,12 +410,8 @@ cmd_send_body() {
       return 0
       ;;
   esac
-  fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
-  case "$ring_rc" in
-    1) printf 'notice: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at %s\n' "$rec" >&2 ;;
-    2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
-    3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
-  esac
+  fm_task_inbox_ring_bounded "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" detached || true
+  printf 'notice: doorbell still ringing or coalesced into a ring in flight for %s; a follow-up ring retries with backoff, and the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2
 }
 
 cmd_send() {

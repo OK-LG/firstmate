@@ -503,10 +503,11 @@ The `fm-send.sh` header owns the setting's default and validation contract.
 
 | Outcome | Retry behavior |
 | --- | --- |
+| Commit announced by the remote leg, whatever the transport did next | Counted as delivered and never retried. |
 | Unconfirmed SSH transport (exit 255) | Retried identically once. |
 | Budget expiry | Not retried, because completion is unknown. |
 
-Either outcome preserves this ordinary reply-bearing request's pending-reply expectation for the record that may have landed.
+Either unconfirmed outcome preserves this ordinary reply-bearing request's pending-reply expectation for the record that may have landed.
 
 If delivery remains unconfirmed, only the exact `FM_PENDING_REPLY_EXISTING_CORR=<id>` resend command printed by `fm-send` is safe to run later.
 That command preserves the request body and lets the remote enqueue deduplicate onto the same record.
@@ -516,9 +517,11 @@ When deduplication finds that the worker already moved the matching record into 
 ### Swallowed doorbells
 
 The remote host runs no doorbell re-ring ladder of its own.
+Its send leg rings detached, so the remote job returns right after the commit and the parent receives the commit announcement at once (`bin/fm-task-inbox-lib.sh` "Committed-first ring").
+For ordinary and fire-and-forget records, the detached ringer retries a doorbell that did not land for a short bounded time.
 A swallowed doorbell for an ordinary reply-bearing request surfaces through the parent's pending-reply recovery and escalation.
 Its recovery request rings the doorbell again when it is enqueued.
-A fire-and-forget record, such as a reconcile ask, gets its single retry ring only on the local plane, and only when `config/wait-no-turns` is present: the remote steer leg owes no re-ring, so a swallowed remote doorbell for one waits for the next ring into that inbox, and a remote-side retry is known follow-up scope.
+A fire-and-forget record, such as a reconcile ask, gets its single watcher retry ring only on the local plane, and only when `config/wait-no-turns` is present: after the detached ringer stops, a swallowed remote doorbell for one waits for the next ring into that inbox.
 
 ### Remote reads
 

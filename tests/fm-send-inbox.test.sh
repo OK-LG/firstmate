@@ -16,6 +16,10 @@
 #   5. A failed doorbell is still a sent steer (exit 0, record durable): the
 #      watcher's re-ring ladder owns delivery from the record on. A
 #      fire-and-forget record whose ring did not land is owed one retry ring.
+#      Under backend contention the send returns committed with the doorbell
+#      ring-pending within its ring bound, a concurrent send coalesces into
+#      the ring in flight, and a later follow-up ring lands once the
+#      contention clears, for a fire-and-forget record as well.
 #   6. Carve-outs keep the typed plane: a leading "/" (any harness), a leading
 #      "$" to codex, an explicit backend target, and the --key path.
 #   7. A marked secondmate steer carries its marker + corr token in the record
@@ -64,6 +68,11 @@ case "${1:-}" in
       esac
     done
     if [ "$literal" = 1 ]; then
+      # Simulated backend contention (a held session lock): typing blocks
+      # until the contention file is gone.
+      while [ -n "${FM_FAKE_TMUX_CONTENTION:-}" ] && [ -e "$FM_FAKE_TMUX_CONTENTION" ]; do
+        /bin/sleep 0.05
+      done
       printf '%s\n' "${1:-}" >> "$FM_SEND_LOG"
     fi
     exit 0 ;;
@@ -142,6 +151,26 @@ test_text_steer_rides_inbox() {
 # A home nested deep must not lengthen the doorbell: a long line wraps past
 # what a composer read can prove, so a Herdr submit reports it never reached
 # the pane and every re-ring fails the same way.
+# Contract: a delivered inbox-plane send prints nothing on stdout, because
+# callers such as the watcher's pending-reply recovery share fm-send's stdout
+# with their own wake output.
+test_successful_send_is_silent_on_stdout() {
+  local dir rc
+  dir=$(setup_case silent-stdout)
+  : >"$dir/send.log"
+  rc=0
+  env PATH="$dir/fakebin:$PATH" \
+    FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" FM_SEND_LOG="$dir/send.log" \
+    FM_SEND_SETTLE=0 \
+    "$SEND" t1 "please rebase onto main" >"$dir/send.out" 2>"$dir/send.err" || rc=$?
+  expect_code 0 "$rc" "an inbox-plane steer should exit 0 at enqueue: $(cat "$dir/send.err")"
+  [ -f "$dir/home/state/t1.inbox/001.msg" ] || fail "the steer was not durably recorded"
+  assert_contains "$(cat "$dir/send.log")" "Firstmate instruction waiting" \
+    "the doorbell should ring for a successful send"
+  [ ! -s "$dir/send.out" ] || fail "a successful inbox send must print nothing on stdout:"$'\n'"$(cat "$dir/send.out")"
+  pass "fm-send inbox: a successful send prints nothing on stdout"
+}
+
 test_deep_home_doorbell_stays_short() {
   local shallow deep home err rest typed shallow_typed found
   shallow=$(setup_case shallow-home)
@@ -242,6 +271,104 @@ test_failed_ring_is_still_sent() {
   pass "fm-send inbox: a failed doorbell is still a durably sent steer"
 }
 
+# Contract: a committed record is the delivery, so backend contention that
+# blocks the doorbell can neither hold the send open past its ring bound nor
+# fail it. The send reports committed with the doorbell ring-pending, a second
+# send during the same contention coalesces into the ring in flight instead of
+# queueing its own, and the follow-up ringer rings once the contention clears.
+test_ring_contention_commits_then_rings_later() {
+  local dir err out rc i typed
+  dir=$(setup_case contention)
+  err="$dir/send.err"
+  out="$dir/send.out"
+  : >"$dir/contended"
+  : >"$dir/send.log"
+  contended_send() { # <message>
+    env PATH="$dir/fakebin:$PATH" \
+      FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" FM_SEND_LOG="$dir/send.log" \
+      FM_SEND_SETTLE=0 FM_FAKE_TMUX_CONTENTION="$dir/contended" \
+      FM_TASK_INBOX_RING_WAIT_SECS=1 FM_TASK_INBOX_RING_BACKOFF="1 1 1 1 1 1 1 1 1 1 1 1" \
+      timeout 120 "$SEND" t1 "$1" >>"$out" 2>>"$err"
+  }
+  # The contention stays in place until both sends have returned, so a send
+  # that waited on the blocked doorbell would hang here and time out.
+  rc=0
+  contended_send "first steer under contention" || rc=$?
+  expect_code 0 "$rc" "a committed steer must not fail while its doorbell is contended"
+  rc=0
+  contended_send "second steer under contention" || rc=$?
+  expect_code 0 "$rc" "a second committed steer must not fail during the same contention"
+  [ -f "$dir/home/state/t1.inbox/001.msg" ] && [ -f "$dir/home/state/t1.inbox/002.msg" ] \
+    || fail "both steers must be committed:"$'\n'"$(ls -a "$dir/home/state/t1.inbox")"
+  [ "$(grep -c 'doorbell still ringing after 1s or coalesced' "$err")" = 2 ] \
+    || fail "each contended send must report its doorbell ring-pending on stderr:"$'\n'"$(cat "$err")"
+  [ ! -s "$out" ] || fail "a committed send must print nothing on stdout:"$'\n'"$(cat "$out")"
+  assert_contains "$(cat "$err")" "a follow-up ring retries with backoff" \
+    "a ring-pending send should name the follow-up ring"
+  [ ! -s "$dir/send.log" ] || fail "nothing can be typed while the backend is contended:"$'\n'"$(cat "$dir/send.log")"
+  rm -f "$dir/contended"
+  i=0
+  while ! grep -qF 'Firstmate instruction waiting' "$dir/send.log" 2>/dev/null && [ "$i" -lt 300 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  typed=$(cat "$dir/send.log" 2>/dev/null)
+  assert_contains "$typed" "Firstmate instruction waiting" \
+    "the follow-up ringer must ring once the contention clears"
+  case "$typed" in
+  *"steer under contention"*) fail "a later ring typed a payload: $typed" ;;
+  esac
+  i=0
+  while [ -e "$dir/home/state/t1.inbox/.ring.lock" ] && [ "$i" -lt 100 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  [ ! -e "$dir/home/state/t1.inbox/.ring.lock" ] || fail "the follow-up ringer never released its ring lock"
+  pass "fm-send inbox: backend contention never fails a committed steer, and a later ring lands"
+}
+
+# Contract: a fire-and-forget ring stopped at its bound gets the same detached
+# follow-up ringer as an ordinary record, so its doorbell still lands once
+# backend contention clears, without config/wait-no-turns.
+test_fire_and_forget_ring_killed_at_bound_rings_later() {
+  local dir err rc=0 i=0 typed
+  dir=$(setup_case faf-contention)
+  err="$dir/send.err"
+  rm -f "$dir/home/state/t1.meta"
+  fm_write_secondmate_meta "$dir/home/state/domain.meta" "$dir/home" "sess:fm-t1" alpha claude
+  : >"$dir/contended"
+  : >"$dir/send.log"
+  env PATH="$dir/fakebin:$PATH" \
+    FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" FM_SEND_LOG="$dir/send.log" \
+    FM_SEND_SETTLE=0 FM_FAKE_TMUX_CONTENTION="$dir/contended" \
+    FM_TASK_INBOX_RING_WAIT_SECS=1 FM_TASK_INBOX_RING_BACKOFF="1 1 1 1 1 1 1 1 1 1 1 1" \
+    timeout 120 "$SEND" fm-domain --fire-and-forget 2123456789abcdef "reconcile under contention" \
+    >"$dir/send.out" 2>"$err" || rc=$?
+  expect_code 0 "$rc" "a fire-and-forget steer must not fail while its doorbell is contended: $(cat "$err")"
+  [ -f "$dir/home/state/domain.inbox/001.msg" ] \
+    || fail "the fire-and-forget steer must be committed:"$'\n'"$(ls -a "$dir/home/state/domain.inbox")"
+  assert_contains "$(cat "$err")" "a follow-up ring retries with backoff" \
+    "a ring-pending fire-and-forget send should name the follow-up ring"
+  assert_not_contains "$(cat "$err")" "watcher will re-ring" \
+    "the watcher never re-rings a fire-and-forget record"
+  [ ! -s "$dir/send.log" ] || fail "nothing can be typed while the backend is contended:"$'\n'"$(cat "$dir/send.log")"
+  rm -f "$dir/contended"
+  while ! grep -qF 'Firstmate instruction waiting' "$dir/send.log" 2>/dev/null && [ "$i" -lt 300 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  typed=$(cat "$dir/send.log" 2>/dev/null)
+  assert_contains "$typed" "Firstmate instruction waiting" \
+    "the follow-up ringer must ring a fire-and-forget record once the contention clears"
+  i=0
+  while [ -e "$dir/home/state/domain.inbox/.ring.lock" ] && [ "$i" -lt 100 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  [ ! -e "$dir/home/state/domain.inbox/.ring.lock" ] || fail "the follow-up ringer never released its ring lock"
+  pass "fm-send inbox: a fire-and-forget ring stopped at its bound rings again once contention clears"
+}
+
 # Contract: a fire-and-forget record stays outside the re-ring ladder, so a
 # ring that did not land at enqueue is owed exactly one retry by the watcher.
 test_fire_and_forget_unlanded_ring_owes_one_retry() {
@@ -287,9 +414,11 @@ test_fire_and_forget_retry_stays_off_without_the_flag() {
   expect_code 0 "$rc" "a skipped fire-and-forget ring is still a sent steer"
   [ ! -e "$dir/home/state/domain.inbox/.retry-ring" ] \
     || fail "an absent flag still owed a fire-and-forget retry"
-  assert_contains "$(cat "$err")" "the watcher will re-ring" \
-    "an absent flag should keep the ordinary re-ring notice"
-  pass "fm-send inbox: without config/wait-no-turns a fire-and-forget ring is not retried"
+  assert_contains "$(cat "$err")" "a follow-up ring retries with backoff" \
+    "an absent flag should still name the follow-up ring"
+  assert_not_contains "$(cat "$err")" "watcher will" \
+    "an absent flag must not promise a watcher ring for a fire-and-forget record"
+  pass "fm-send inbox: without config/wait-no-turns a fire-and-forget ring owes no watcher retry"
 }
 
 test_harness_invocations_stay_typed() {
@@ -543,11 +672,14 @@ test_empty_message_refused() {
 }
 
 test_text_steer_rides_inbox
+test_successful_send_is_silent_on_stdout
 test_deep_home_doorbell_stays_short
 test_multiline_steer_is_legal
 test_resend_enqueues_new_sequence
 test_pending_composer_skips_ring_advisorily
 test_failed_ring_is_still_sent
+test_ring_contention_commits_then_rings_later
+test_fire_and_forget_ring_killed_at_bound_rings_later
 test_fire_and_forget_unlanded_ring_owes_one_retry
 test_fire_and_forget_retry_stays_off_without_the_flag
 test_harness_invocations_stay_typed
