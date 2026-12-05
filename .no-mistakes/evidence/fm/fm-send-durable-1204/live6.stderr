@@ -1,0 +1,3 @@
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.33dRzX
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell still ringing after 15s or coalesced into a ring already in flight for this inbox; the steer is durably recorded at /tmp/fm-lab.33dRzX/state/domain.inbox/002.msg and a follow-up ring retries with backoff

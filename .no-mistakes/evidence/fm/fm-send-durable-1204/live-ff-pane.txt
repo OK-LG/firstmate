@@ -1,0 +1,2 @@
+: Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'domain.inbox' steering inbox, read and act on each in numeric order, then mv each into its handled/.
+: Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'domain.inbox' steering inbox, read and act on each in numeric order, then mv each into its handled/.
