@@ -60,12 +60,20 @@
 #     refuses with exit FM_LEASE_REFUSE_EXIT. Whenever the guard engages - a
 #     supervision context (Pi, or an explicit actor), a home that runs the
 #     supervision host (fm_supervision_host_enabled, whose host can claim a
-#     task that has no lease yet), or any lease file for the task - it retains the
-#     lease-command lock until fm_lease_guard_release, so the other actor
-#     cannot claim between the check and the guarded mutation, including the
-#     first claim of a task no one has leased. An unmarked caller in any other
-#     home with no lease file for the task returns before taking any lock, so a
-#     home that never runs a branch is unchanged byte for byte.
+#     task that has no lease yet), or any lease file for the task - a passing
+#     guard publishes a guard marker, $STATE/.fm-lease-guard.<task>.<actor>.<pid>
+#     holding the guarding process's start time, under the lease-command lock
+#     and keeps it until fm_lease_guard_release. A claim, and a guard of the
+#     OTHER actor, for that task waits while the marker's process is alive, so
+#     the other actor cannot claim between the check and the guarded mutation,
+#     including the first claim of a task no one has leased, and the two actors'
+#     guarded mutations of one task never overlap. The lock itself covers only
+#     the check and the marker write, so guarded mutations of other tasks, and
+#     the same actor's, run concurrently; when a marker cannot be written the
+#     guard keeps the lock until release instead. A marker whose process died is
+#     removed by the next check of its task and by sweep. An unmarked caller in
+#     any other home with no lease file for the task returns before taking any
+#     lock, so a home that never runs a branch is unchanged byte for byte.
 #   - Role partition (fm_lease_forbid_branch): actions MAIN alone owns -
 #     merging a PR, landing local-only work, spawning workers, answering a
 #     decision, retiring a secondmate - refuse the branch actor outright,
@@ -106,6 +114,7 @@
 FM_LEASE_REFUSE_EXIT=6
 FM_LEASE_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 FM_LEASE_GUARD_LOCK=
+FM_LEASE_GUARD_MARKERS=()
 
 fm_lease_lock_helpers() {
   command -v fm_lock_acquire_wait >/dev/null 2>&1 && return 0
@@ -258,13 +267,74 @@ fm_lease_clear_stale() {
   rm -f -- "$file"
 }
 
+# fm_lease_guard_marker_live <marker>: 0 iff the guard marker's process is
+# alive and, when the marker records a start time, still has it.
+fm_lease_guard_marker_live() {
+  local marker=$1 pid recorded='' current
+  pid=${marker##*.}
+  fm_pid_alive "$pid" || return 1
+  { IFS= read -r recorded < "$marker"; } 2>/dev/null || true
+  [ -n "$recorded" ] || return 0
+  current=$(fm_pid_start_time "$pid" 2>/dev/null) || return 0
+  [ -z "$current" ] || [ "$current" = "$recorded" ]
+}
+
+# fm_lease_other_guard_live <task> <actor>: 0 iff a live guard marker of the
+# actor other than <actor> covers <task>. Removes the task's dead markers. The
+# caller holds the lease-command lock.
+fm_lease_other_guard_live() {
+  local task=$1 actor=$2 prefix marker rest live=1
+  prefix="$STATE/.fm-lease-guard.$task."
+  for marker in "$prefix"*; do
+    [ -f "$marker" ] || continue
+    rest=${marker#"$prefix"}
+    case "$rest" in
+      main.*|branch.*) ;;
+      *) continue ;;
+    esac
+    case "${rest#*.}" in ''|*[!0-9]*) continue ;; esac
+    if ! fm_lease_guard_marker_live "$marker"; then
+      rm -f -- "$marker"
+      continue
+    fi
+    [ "${rest%%.*}" = "$actor" ] || live=0
+  done
+  return "$live"
+}
+
+# fm_lease_sweep_guard_markers: remove every guard marker whose process died.
+# The caller holds the lease-command lock.
+fm_lease_sweep_guard_markers() {
+  local marker
+  for marker in "$STATE"/.fm-lease-guard.*; do
+    [ -f "$marker" ] || continue
+    case "${marker##*.}" in ''|*[!0-9]*) continue ;; esac
+    fm_lease_guard_marker_live "$marker" || rm -f -- "$marker"
+  done
+}
+
+# fm_lease_wait_other_guards <task> <actor>: with the lease-command lock held,
+# wait until no live guard of the other actor covers <task>, releasing the lock
+# between polls so that guard and unrelated guards can proceed. Returns with
+# the lock held again. Every guarded script guards one task per process; a
+# process that guarded a second task while keeping the first could wait in a
+# cycle with the other actor doing the reverse.
+fm_lease_wait_other_guards() {
+  local task=$1 actor=$2 lock="$STATE/.fm-lease-command.lock" delay=0.1
+  while fm_lease_other_guard_live "$task" "$actor"; do
+    fm_lock_release "$lock"
+    fm_lock_backoff_sleep delay
+    fm_lock_acquire_wait "$lock"
+  done
+}
+
 # fm_lease_guard <task> <action-label>: refuse (exit FM_LEASE_REFUSE_EXIT) when
 # a live lease held by the OTHER actor exists for <task>. Once engaged (the
-# guard semantics above), a successful guard retains the command lock across
-# the caller's mutation; the caller must invoke fm_lease_guard_release from its
+# guard semantics above), a passing guard keeps its guard marker across the
+# caller's mutation; the caller must invoke fm_lease_guard_release from its
 # EXIT cleanup. This closes the check/use race with a concurrent claim.
 fm_lease_guard() {
-  local task=$1 action=$2 actor lock lease_actor
+  local task=$1 action=$2 actor lock lease_actor current start marker known
   fm_lease_valid_id "$task" || return 0
   actor=$(fm_lease_actor) || exit "$FM_LEASE_REFUSE_EXIT"
   case "${PI_CODING_AGENT:-}:${FM_SUPERVISION_ACTOR:-}" in
@@ -275,30 +345,54 @@ fm_lease_guard() {
   esac
   fm_lease_lock_helpers
   lock="$STATE/.fm-lease-command.lock"
-  # A caller with more than one guarded phase already excludes claims until
-  # its shared cleanup; do not recursively acquire the non-reentrant lock.
+  # A guard whose marker could not be written keeps the non-reentrant lock
+  # until its cleanup; do not acquire it recursively.
   if [ "$FM_LEASE_GUARD_LOCK" != "$lock" ]; then
     fm_lock_acquire_wait "$lock"
-    FM_LEASE_GUARD_LOCK=$lock
+    fm_lease_wait_other_guards "$task" "$actor"
   fi
   if ! fm_lease_live "$task"; then
-    fm_lease_clear_stale "$task" || { fm_lease_guard_release; return 1; }
-    return 0
+    fm_lease_clear_stale "$task" || { fm_lease_guard_refused "$lock"; return 1; }
+  else
+    lease_actor=$FM_LEASE_ACTOR
+    if [ "$lease_actor" != "$actor" ]; then
+      fm_lease_guard_refused "$lock"
+      echo "error: $action refused - task '$task' is leased to the $lease_actor supervision actor (state/.lease-$task), which is handling that task right now; leave the lease alone (never remove or clear it) and retry after that actor releases it, which it does when its handling ends" >&2
+      exit "$FM_LEASE_REFUSE_EXIT"
+    fi
   fi
-  lease_actor=$FM_LEASE_ACTOR
-  if [ "$lease_actor" != "$actor" ]; then
-    fm_lease_guard_release
-    echo "error: $action refused - task '$task' is leased to the $lease_actor supervision actor (state/.lease-$task), which is handling that task right now; leave the lease alone (never remove or clear it) and retry after that actor releases it, which it does when its handling ends" >&2
-    exit "$FM_LEASE_REFUSE_EXIT"
+  [ "$FM_LEASE_GUARD_LOCK" != "$lock" ] || return 0
+  fm_current_pid current || current=
+  marker="$STATE/.fm-lease-guard.$task.$actor.$current"
+  start=$(fm_pid_start_time "$current" 2>/dev/null || true)
+  if [ -n "$current" ] && printf '%s\n' "$start" > "$marker" 2>/dev/null; then
+    for known in ${FM_LEASE_GUARD_MARKERS[@]+"${FM_LEASE_GUARD_MARKERS[@]}"}; do
+      [ "$known" != "$marker" ] || marker=
+    done
+    [ -z "$marker" ] || FM_LEASE_GUARD_MARKERS+=("$marker")
+    fm_lock_release "$lock"
+  else
+    FM_LEASE_GUARD_LOCK=$lock
   fi
 }
 
-# Release the claim/guard serialization lock retained by fm_lease_guard.
+# fm_lease_guard_refused <lock>: end a guard that did not pass. It drops every
+# guard this process holds, as the retained-lock form always has.
+fm_lease_guard_refused() {
+  [ "$FM_LEASE_GUARD_LOCK" = "$1" ] || fm_lock_release "$1"
+  fm_lease_guard_release
+}
+
+# Remove this process's guard markers and release a lock a guard retained.
 # Idempotent so callers can use it unconditionally from existing EXIT cleanup.
 fm_lease_guard_release() {
-  local lock=$FM_LEASE_GUARD_LOCK
-  [ -n "$lock" ] || return 0
+  local lock=$FM_LEASE_GUARD_LOCK marker
   FM_LEASE_GUARD_LOCK=
+  for marker in ${FM_LEASE_GUARD_MARKERS[@]+"${FM_LEASE_GUARD_MARKERS[@]}"}; do
+    rm -f -- "$marker" 2>/dev/null || true
+  done
+  FM_LEASE_GUARD_MARKERS=()
+  [ -n "$lock" ] || return 0
   fm_lock_release "$lock"
 }
 
