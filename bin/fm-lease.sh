@@ -11,7 +11,8 @@
 # Usage:
 #   fm-lease.sh claim <task> [--actor main|branch]
 #       Take the lease for the calling actor. Idempotent for the holder (the
-#       claim refreshes its own lease). Refuses with exit 6 while the other
+#       claim refreshes its own lease). Waits while the other actor's guarded
+#       mutation of the task runs, then refuses with exit 6 while the other
 #       actor holds a live lease. A stale lease (dead pid, or a torn record)
 #       is cleared and re-claimed.
 #   fm-lease.sh release <task> [--actor main|branch]
@@ -26,9 +27,11 @@
 #       this at generation activation so a replaced branch conversation's
 #       leases never outlive it.
 #   fm-lease.sh sweep
-#       Remove every provably stale lease in this home. Run at session start
-#       (a lease held by a dead actor is cleared at session start); safe to
-#       run any time - a live lease is never touched.
+#       Remove every provably stale lease, every guard marker whose process
+#       died, and the lease-command lock's dead owner directories
+#       (fm_lock_sweep_dead_owners) in this home. Run at session start (a
+#       lease held by a dead actor is cleared at session start); safe to run
+#       any time - a live lease, guard marker, or owner is never touched.
 #
 # The default actor is $FM_SUPERVISION_ACTOR (else main); when --actor is
 # supplied for a mutation, it must name that calling actor. Exit codes: 0 ok,
@@ -111,6 +114,8 @@ case "$CMD" in
       echo "error: claim refused - the $CALLER supervision actor cannot claim a lease as $ACTOR on '$TASK'" >&2
       exit "$FM_LEASE_REFUSE_EXIT"
     fi
+    # The other actor's guarded mutation of this task finishes first.
+    fm_lease_wait_other_guards "$TASK" "$ACTOR"
     LEASE=$(fm_lease_path "$TASK")
     if fm_lease_live "$TASK" && [ "$FM_LEASE_ACTOR" != "$ACTOR" ]; then
       echo "error: claim refused - task '$TASK' is leased to the $FM_LEASE_ACTOR supervision actor (state/.lease-$TASK)" >&2
@@ -207,5 +212,7 @@ case "$CMD" in
       fm_lease_valid_id "$TASK" || continue
       fm_lease_clear_stale "$TASK"
     done
+    fm_lease_sweep_guard_markers
+    fm_lock_sweep_dead_owners "$LEASE_COMMAND_LOCK"
     ;;
 esac
