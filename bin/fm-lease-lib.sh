@@ -320,6 +320,7 @@ fm_lease_sweep_guard_markers() {
 # process that guarded a second task while keeping the first could wait in a
 # cycle with the other actor doing the reverse.
 fm_lease_wait_other_guards() {
+  # shellcheck disable=SC2034 # fm_lock_backoff_sleep reads and updates delay by name.
   local task=$1 actor=$2 lock="$STATE/.fm-lease-command.lock" delay=0.1
   while fm_lease_other_guard_live "$task" "$actor"; do
     fm_lock_release "$lock"
