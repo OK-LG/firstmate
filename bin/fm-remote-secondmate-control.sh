@@ -372,7 +372,7 @@ cmd_relaunch() {
 }
 
 cmd_send_body() {
-  local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 meta meta_lock
+  local id=$1 message=$2 delivery_mode=${3:-} rec meta meta_lock
   validate_id "$id"
   [ -z "$delivery_mode" ] || [ "$delivery_mode" = fire-and-forget ] || die "invalid send delivery mode"
   validate_home "$id"
@@ -410,13 +410,8 @@ cmd_send_body() {
       return 0
       ;;
   esac
-  fm_task_inbox_ring_bounded "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" detached || ring_rc=$?
-  case "$ring_rc" in
-    1) printf 'notice: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at %s\n' "$rec" >&2 ;;
-    2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
-    3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
-    4) printf 'notice: doorbell still ringing or coalesced into a ring in flight for %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
-  esac
+  fm_task_inbox_ring_bounded "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" detached || true
+  printf 'notice: doorbell still ringing or coalesced into a ring in flight for %s; a follow-up ring retries with backoff, and the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2
 }
 
 cmd_send() {

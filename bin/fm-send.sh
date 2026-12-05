@@ -1275,7 +1275,7 @@ else
     ring_rc=0
     fm_task_inbox_ring_bounded "$TARGET_BACKEND" "$T" "$INBOX_RECORD" "$EXPECTED_LABEL" || ring_rc=$?
     if [ -n "$FIRE_AND_FORGET_ID" ]; then
-      ring_retry="the watcher will re-ring"
+      ring_retry="a follow-up ring retries with backoff"
     else
       ring_retry="a follow-up ring retries with backoff, and the watcher will re-ring"
     fi
@@ -1284,9 +1284,9 @@ else
       case "$ring_rc" in
       1|2|4)
         if fm_task_inbox_mark_retry "$STATE" "$INBOX_TASK_ID" "$INBOX_RECORD"; then
-          ring_retry="the watcher will ring it once more"
+          ring_retry="a follow-up ring retries with backoff, and the watcher will ring it once more"
         else
-          ring_retry="its one retry ring could not be recorded, so nothing will ring it again"
+          ring_retry="a follow-up ring retries with backoff, but its one watcher retry ring could not be recorded"
         fi
         ;;
       esac

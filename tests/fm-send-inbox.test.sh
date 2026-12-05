@@ -19,7 +19,7 @@
 #      Under backend contention the send returns committed with the doorbell
 #      ring-pending within its ring bound, a concurrent send coalesces into
 #      the ring in flight, and a later follow-up ring lands once the
-#      contention clears.
+#      contention clears, for a fire-and-forget record as well.
 #   6. Carve-outs keep the typed plane: a leading "/" (any harness), a leading
 #      "$" to codex, an explicit backend target, and the --key path.
 #   7. A marked secondmate steer carries its marker + corr token in the record
@@ -327,6 +327,48 @@ test_ring_contention_commits_then_rings_later() {
   pass "fm-send inbox: backend contention never fails a committed steer, and a later ring lands"
 }
 
+# Contract: a fire-and-forget ring stopped at its bound gets the same detached
+# follow-up ringer as an ordinary record, so its doorbell still lands once
+# backend contention clears, without config/wait-no-turns.
+test_fire_and_forget_ring_killed_at_bound_rings_later() {
+  local dir err rc=0 i=0 typed
+  dir=$(setup_case faf-contention)
+  err="$dir/send.err"
+  rm -f "$dir/home/state/t1.meta"
+  fm_write_secondmate_meta "$dir/home/state/domain.meta" "$dir/home" "sess:fm-t1" alpha claude
+  : >"$dir/contended"
+  : >"$dir/send.log"
+  env PATH="$dir/fakebin:$PATH" \
+    FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" FM_SEND_LOG="$dir/send.log" \
+    FM_SEND_SETTLE=0 FM_FAKE_TMUX_CONTENTION="$dir/contended" \
+    FM_TASK_INBOX_RING_WAIT_SECS=1 FM_TASK_INBOX_RING_BACKOFF="1 1 1 1 1 1 1 1 1 1 1 1" \
+    timeout 120 "$SEND" fm-domain --fire-and-forget 2123456789abcdef "reconcile under contention" \
+    >"$dir/send.out" 2>"$err" || rc=$?
+  expect_code 0 "$rc" "a fire-and-forget steer must not fail while its doorbell is contended: $(cat "$err")"
+  [ -f "$dir/home/state/domain.inbox/001.msg" ] \
+    || fail "the fire-and-forget steer must be committed:"$'\n'"$(ls -a "$dir/home/state/domain.inbox")"
+  assert_contains "$(cat "$err")" "a follow-up ring retries with backoff" \
+    "a ring-pending fire-and-forget send should name the follow-up ring"
+  assert_not_contains "$(cat "$err")" "watcher will re-ring" \
+    "the watcher never re-rings a fire-and-forget record"
+  [ ! -s "$dir/send.log" ] || fail "nothing can be typed while the backend is contended:"$'\n'"$(cat "$dir/send.log")"
+  rm -f "$dir/contended"
+  while ! grep -qF 'Firstmate instruction waiting' "$dir/send.log" 2>/dev/null && [ "$i" -lt 300 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  typed=$(cat "$dir/send.log" 2>/dev/null)
+  assert_contains "$typed" "Firstmate instruction waiting" \
+    "the follow-up ringer must ring a fire-and-forget record once the contention clears"
+  i=0
+  while [ -e "$dir/home/state/domain.inbox/.ring.lock" ] && [ "$i" -lt 100 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  [ ! -e "$dir/home/state/domain.inbox/.ring.lock" ] || fail "the follow-up ringer never released its ring lock"
+  pass "fm-send inbox: a fire-and-forget ring stopped at its bound rings again once contention clears"
+}
+
 # Contract: a fire-and-forget record stays outside the re-ring ladder, so a
 # ring that did not land at enqueue is owed exactly one retry by the watcher.
 test_fire_and_forget_unlanded_ring_owes_one_retry() {
@@ -372,9 +414,11 @@ test_fire_and_forget_retry_stays_off_without_the_flag() {
   expect_code 0 "$rc" "a skipped fire-and-forget ring is still a sent steer"
   [ ! -e "$dir/home/state/domain.inbox/.retry-ring" ] \
     || fail "an absent flag still owed a fire-and-forget retry"
-  assert_contains "$(cat "$err")" "the watcher will re-ring" \
-    "an absent flag should keep the ordinary re-ring notice"
-  pass "fm-send inbox: without config/wait-no-turns a fire-and-forget ring is not retried"
+  assert_contains "$(cat "$err")" "a follow-up ring retries with backoff" \
+    "an absent flag should still name the follow-up ring"
+  assert_not_contains "$(cat "$err")" "watcher will" \
+    "an absent flag must not promise a watcher ring for a fire-and-forget record"
+  pass "fm-send inbox: without config/wait-no-turns a fire-and-forget ring owes no watcher retry"
 }
 
 test_harness_invocations_stay_typed() {
@@ -635,6 +679,7 @@ test_resend_enqueues_new_sequence
 test_pending_composer_skips_ring_advisorily
 test_failed_ring_is_still_sent
 test_ring_contention_commits_then_rings_later
+test_fire_and_forget_ring_killed_at_bound_rings_later
 test_fire_and_forget_unlanded_ring_owes_one_retry
 test_fire_and_forget_retry_stays_off_without_the_flag
 test_harness_invocations_stay_typed
