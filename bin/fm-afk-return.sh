@@ -711,6 +711,10 @@ EOF
     "$((routine + captain))" "$routine" "$captain" "$live"
 }
 
+# Removes scratch left by an interrupted begin/check. Call only while holding
+# $LOCK, so a concurrent run's live scratch is never swept. The globs never match
+# the gate file or its lock, and symlinks are skipped, so the read-only `guard`
+# and `catchup-summary` paths and unrelated files are untouched.
 sweep_scratch_files() {
   local f
   for f in \
