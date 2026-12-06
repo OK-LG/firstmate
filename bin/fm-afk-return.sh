@@ -101,7 +101,7 @@ remove_evidence() {  # <kind> <text> <file>
   record=$(printf 'evidence\t%s\t%s' "$kind" "$text")
   pending=$(mktemp "$(dirname "$file")/.afk-return-evidence-filter.XXXXXX") || return 1
   grep -Fvx "$record" "$file" > "$pending" 2>/dev/null || true
-  mv "$pending" "$file"
+  mv "$pending" "$file" || { rm -f "$pending"; return 1; }
 }
 
 remove_evidence_prefix() {  # <kind> <text-prefix> <file>
@@ -109,7 +109,7 @@ remove_evidence_prefix() {  # <kind> <text-prefix> <file>
   prefix=$(printf 'evidence\t%s\t%s' "$kind" "$text")
   pending=$(mktemp "$(dirname "$file")/.afk-return-evidence-filter.XXXXXX") || return 1
   awk -v prefix="$prefix" 'index($0, prefix) != 1 { print }' "$file" > "$pending" 2>/dev/null || true
-  mv "$pending" "$file"
+  mv "$pending" "$file" || { rm -f "$pending"; return 1; }
 }
 
 preserve_evidence() {  # <destination>
@@ -129,7 +129,7 @@ remove_superseded_record() {  # <path> <file>
   row=$(printf 'superseded\t%s' "$path")
   pending=$(mktemp "$(dirname "$file")/.afk-return-superseded-filter.XXXXXX") || return 1
   grep -Fvx "$row" "$file" > "$pending" 2>/dev/null || true
-  mv "$pending" "$file"
+  mv "$pending" "$file" || { rm -f "$pending"; return 1; }
 }
 
 # The epoch the away window started at, from the gate's retained contract row,
@@ -175,26 +175,38 @@ store_rows_load() {  # <since-epoch>
     || { STORE_ROWS=; return 1; }
 }
 
-STATUS_SCAN_ERROR=
+STATUS_SCAN_ERRORS=()
+status_path_absent() {
+  [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+
 status_path_readable() {
   [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ]
 }
 
-scan_open_blockers() {  # -> tab-separated blocker rows
-  local meta id status key verb summary clean_summary open
-  STATUS_SCAN_ERROR=
+scan_open_blockers() {  # -> tab-separated blocker rows; populates STATUS_SCAN_ERRORS on failure
+  local meta id status key verb summary clean_summary open rc=0
+  STATUS_SCAN_ERRORS=()
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] || continue
     id=$(basename "$meta")
     id=${id%.meta}
     status="$STATE/$id.status"
+    # A freshly spawned live task has a .meta before its first status append;
+    # treat an absent status path as empty history, while any existing path
+    # (including a symlink, dangling symlink, or unreadable file) stays refused.
+    if status_path_absent "$status"; then
+      continue
+    fi
     if ! status_path_readable "$status"; then
-      STATUS_SCAN_ERROR=$status
-      return 1
+      STATUS_SCAN_ERRORS+=("$status")
+      rc=1
+      continue
     fi
     if ! open=$(status_open_decisions "$status"); then
-      STATUS_SCAN_ERROR=$status
-      return 1
+      STATUS_SCAN_ERRORS+=("$status")
+      rc=1
+      continue
     fi
     while IFS="$(printf '\t')" read -r key verb summary; do
       [ "$verb" = blocked ] || continue
@@ -204,6 +216,7 @@ scan_open_blockers() {  # -> tab-separated blocker rows
 $open
 EOF
   done
+  return "$rc"
 }
 
 write_pending_seed() {  # <window-epoch> <contract-epoch>  Fail-closed marker before any lifecycle mutation.
@@ -698,9 +711,29 @@ EOF
     "$((routine + captain))" "$routine" "$captain" "$live"
 }
 
+sweep_scratch_files() {
+  local f
+  for f in \
+    "$STATE"/.afk-return-blockers.* \
+    "$STATE"/.afk-return-drain.* \
+    "$STATE"/.afk-return-evidence.* \
+    "$STATE"/.afk-return-evidence-filter.* \
+    "$STATE"/.afk-return-superseded-filter.* \
+    "$STATE"/.afk-return-catchup.pending.*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    rm -f -- "$f"
+  done
+  return 0
+}
+
+cleanup_on_exit() {
+  sweep_scratch_files
+  fm_lock_release "$LOCK"
+}
+
 return_reconcile() {
   local evidence blockers drain_err drained drain_ok=1 wake_ack_line wake_ack_through wake_ack_generation wedge escalations lifecycle_ok=1 since contract_since superseded_record retained_record
-  local archived_contract tag kind text retained_live restored_epoch
+  local archived_contract tag kind text retained_live restored_epoch scan_err
   evidence=$(mktemp "$STATE/.afk-return-evidence.XXXXXX") || return 1
   blockers=$(mktemp "$STATE/.afk-return-blockers.XXXXXX") || { rm -f "$evidence"; return 1; }
   drain_err=$(mktemp "$STATE/.afk-return-drain.XXXXXX") || { rm -f "$evidence" "$blockers"; return 1; }
@@ -843,10 +876,16 @@ EOF
     append_evidence lifecycle 'outcome store unreadable, catch-up stays gated' "$evidence"
     lifecycle_ok=0
   fi
-  if scan_open_blockers > "$blockers"; then
-    remove_evidence_prefix lifecycle 'status file unreadable:' "$evidence" || lifecycle_ok=0
-  else
-    append_evidence lifecycle "status file unreadable: $STATUS_SCAN_ERROR; catch-up stays gated" "$evidence"
+  # Replace prior status-unreadable rows from the current live .meta scan so
+  # torn-down tasks (whose .meta no longer exists) and repaired statuses do not
+  # keep holding the gate shut.
+  remove_evidence_prefix lifecycle 'status file unreadable:' "$evidence" || lifecycle_ok=0
+  if ! scan_open_blockers > "$blockers"; then
+    if [ "${#STATUS_SCAN_ERRORS[@]}" -gt 0 ]; then
+      for scan_err in "${STATUS_SCAN_ERRORS[@]}"; do
+        append_evidence lifecycle "status file unreadable: $scan_err; catch-up stays gated" "$evidence"
+      done
+    fi
     lifecycle_ok=0
   fi
   render_return_brief "$evidence" "$blockers" "$since" "$drain_ok"
@@ -912,19 +951,23 @@ main() {
   . "$SCRIPT_DIR/fm-pr-lib.sh"
 
   mkdir -p "$STATE" || return 1
-  fm_lock_acquire_wait "$LOCK"
-  trap 'fm_lock_release "$LOCK"' EXIT
+  fm_lock_acquire_wait "$LOCK" || return 1
+  trap 'cleanup_on_exit' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  sweep_scratch_files
   window_epoch=$(window_start_epoch)
   contract_epoch=$(gate_contract_epoch)
   if [ -z "$contract_epoch" ] && fm_afk_contract_present "$STATE"; then
     contract_epoch=$("$CONTRACT" field entered_epoch 2>/dev/null || true)
     case "$contract_epoch" in ''|*[!0-9]*) contract_epoch= ;; esac
   fi
-  write_pending_seed "$window_epoch" "$contract_epoch" || { fm_lock_release "$LOCK"; trap - EXIT; return 1; }
+  write_pending_seed "$window_epoch" "$contract_epoch" || { cleanup_on_exit; trap - EXIT INT TERM HUP; return 1; }
   return_reconcile
   rc=$?
-  fm_lock_release "$LOCK"
-  trap - EXIT
+  cleanup_on_exit
+  trap - EXIT INT TERM HUP
   return "$rc"
 }
 
