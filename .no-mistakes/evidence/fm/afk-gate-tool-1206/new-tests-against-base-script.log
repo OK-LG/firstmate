@@ -1,0 +1,12 @@
+== test_live_task_without_status_file_counts_as_no_open_blockers
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 0s old at return)
+catch-up lifecycle: status file unreadable: /tmp/fm-afk-return-tests.jh0ZWh/statusless-live-task/home/state/fresh.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+== test_retained_unreadable_status_for_torndown_task_does_not_hold_gate
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 1s old at return)
+catch-up lifecycle: status file unreadable: /tmp/fm-afk-return-tests.ktbW95/retained-dead-unreadable/home/state/live-bad.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+== test_leaked_scratch_files_cleaned_on_next_run_and_interrupt
+not ok - gated check did not sweep leaked scratch file /tmp/fm-afk-return-tests.3Cm7Hk/leaked-scratch/home/state/.afk-return-blockers.leaked1
+== test_unreadable_status_file_keeps_catchup_gated
+ok - an unreadable status stays private and gates until a successful reread

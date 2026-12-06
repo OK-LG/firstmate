@@ -1,0 +1,150 @@
+### Scenario 1: live task with .meta but no .status
+=== Return brief ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 1s old at return)
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 1 task(s) live at return.
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 1s old at return)
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+[rc=0]
+gate exists? no
+
+### Scenario 1b: dangling symlink .status stays refused
+=== Return brief ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+  - status file unreadable: /tmp/fm-lab.cbDZJX/state/fresh.status; catch-up stays gated
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 1 task(s) live at return.
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.cbDZJX/state/fresh.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+[rc=3]
+gate exists? yes
+
+### Scenario 2: two live unreadable statuses, then one task torn down
+=== Return brief ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+  - status file unreadable: /tmp/fm-lab.cbDZJX/state/fresh.status; catch-up stays gated
+  - status file unreadable: /tmp/fm-lab.cbDZJX/state/second.status; catch-up stays gated
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 2 task(s) live at return.
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.cbDZJX/state/fresh.status; catch-up stays gated
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.cbDZJX/state/second.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+[rc=3]
+--- gate unreadable rows:
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.cbDZJX/state/fresh.status; catch-up stays gated
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.cbDZJX/state/second.status; catch-up stays gated
+--- after tearing down 'fresh' (meta+status removed):
+=== Return brief ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+  - status file unreadable: /tmp/fm-lab.cbDZJX/state/second.status; catch-up stays gated
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 1 task(s) live at return.
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.cbDZJX/state/second.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+[rc=3]
+--- gate unreadable rows:
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.cbDZJX/state/second.status; catch-up stays gated
+--- after tearing down 'second':
+=== Return brief ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 0 task(s) live at return.
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 6s old at return)
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+[rc=0]
+gate exists? no
+
+### Scenario 3: leaked scratch swept, unrelated/symlink kept
+before:
+.afk-return-blockers.leakedX
+.afk-return-catchup.pending.leakedX
+.afk-return-drain.leakedX
+.afk-return-drain.symlinkY
+.afk-return-evidence-filter.leakedX
+.afk-return-evidence.leakedX
+.afk-return-notes.keep
+.afk-return-superseded-filter.leakedX
+unrelated.txt
+=== Return brief ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 23s old at return)
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 0 task(s) live at return.
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 23s old at return)
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+[rc=0]
+after:
+.afk-return-drain.symlinkY
+.afk-return-notes.keep
+unrelated.txt

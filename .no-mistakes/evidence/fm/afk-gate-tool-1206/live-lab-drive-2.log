@@ -1,0 +1,24 @@
+### Scenario 4: open blocked: key on a live task still gates; resolved clears
+catch-up wake: OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.
+firstmate-actionable blocker: repair [key=k1] needs repair
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+[rc=3]
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+[rc=0]
+
+### Scenario 5: read-only guard and catchup-summary do not sweep scratch
+[rc=0]
+[rc=1]
+.afk-return-blockers.guardZ
+
+### Scenario 6: SIGTERM mid-run leaves no scratch files
+delay=0.3s rc=143 scratch-mid-run=4 scratch-after=1
+delay=0.6s rc=143 scratch-mid-run=4 scratch-after=1
+delay=1s rc=143 scratch-mid-run=4 scratch-after=1
+delay=1.5s rc=143 scratch-mid-run=4 scratch-after=1
+delay=2s rc=143 scratch-mid-run=4 scratch-after=1
+lock left? 0
+Note: SIGTERM runs leave only .afk-return-drain.symlinkY (intentional symlink planted in scenario 3, correctly preserved).
+-rw------- 1 root root 71 Dec  6 21:30 .afk-return-catchup
+lrwxrwxrwx 1 root root 38 Dec  6 21:29 .afk-return-drain.symlinkY -> /tmp/fm-lab.cbDZJX/state/unrelated.txt
+-rw-r--r-- 1 root root  0 Dec  6 21:29 .afk-return-notes.keep

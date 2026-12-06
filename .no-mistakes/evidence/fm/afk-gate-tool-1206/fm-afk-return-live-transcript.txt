@@ -1,0 +1,183 @@
+##### S1: live task with .meta and no .status -> no open blockers
+$ FM_HOME=$LAB bin/fm-afk-return.sh begin
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+rc=0
+
+##### S1b adversarial: dangling-symlink .status -> refusal
+$ FM_HOME=$LAB bin/fm-afk-return.sh begin
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/fresh.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/fresh.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+##### S1c adversarial: directory .status -> refusal
+$ FM_HOME=$LAB bin/fm-afk-return.sh begin
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/fresh.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/fresh.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+##### S1d adversarial: symlink to readable file -> refusal
+$ FM_HOME=$LAB bin/fm-afk-return.sh begin
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/fresh.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/fresh.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+##### S1e adversarial: mode-000 regular .status (as uid 0)
+$ FM_HOME=$LAB bin/fm-afk-return.sh begin
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: UNREAD STATUS (new since last drain, not re-printed after this presentation):
+catch-up wake: fresh note: hi
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+rc=0
+
+##### S2: two live unreadable statuses, then tear one down, then repair the other
+$ FM_HOME=$LAB bin/fm-afk-return.sh begin
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/taska.status; catch-up stays gated
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+catch-up wake: live-blk [key=k1] blocked: firstmate can fix it
+catch-up wake: OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+catch-up wake: OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/taska.status; catch-up stays gated
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+firstmate-actionable blocker: live-blk [key=k1] firstmate can fix it
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+-- gate lifecycle rows:
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.ROpX4j/state/taska.status; catch-up stays gated
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+-- tear down taska (remove .meta and status dir)
+$ FM_HOME=$LAB bin/fm-afk-return.sh check
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+catch-up wake: live-blk [key=k1] blocked: firstmate can fix it
+catch-up wake: OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+catch-up wake: OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+firstmate-actionable blocker: live-blk [key=k1] firstmate can fix it
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+-- gate lifecycle rows:
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+-- resolve live blocker, taskb still unreadable
+$ FM_HOME=$LAB bin/fm-afk-return.sh check
+  - status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+catch-up wake: live-blk [key=k1] blocked: firstmate can fix it
+catch-up wake: OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+catch-up wake: OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+-- gate lifecycle rows:
+evidence	lifecycle	status file unreadable: /tmp/fm-lab.ROpX4j/state/taskb.status; catch-up stays gated
+-- tear down taskb
+$ FM_HOME=$LAB bin/fm-afk-return.sh check
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+catch-up wake: live-blk [key=k1] blocked: firstmate can fix it
+catch-up wake: OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+catch-up wake: OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+rc=0
+-- gate lifecycle rows:
+   (none / gate absent)
+gate file removed
+
+##### S3: leaked scratch from interrupted runs is swept; unrelated files, symlinks untouched
+-- before guard (read-only):
+.afk-return-blockers.AAA
+.afk-return-blockers.LINK
+.afk-return-blockersX
+.afk-return-catchup
+.afk-return-catchup.pending.FFF
+.afk-return-drain.BBB
+.afk-return-evidence.CCC
+.afk-return-evidence-filter.DDD
+.afk-return-notes
+.afk-return-superseded-filter.EEE
+.guard-watcher-stale-banner
+live-blk.meta
+.live-blk.open-decisions-cursor
+live-blk.status
+.status-presentation-cursor
+unrelated.txt
+.wake-queue
+$ guard
+rc=4
+$ catchup-summary
+rc=0
+-- after guard/catchup-summary (expect leaks still present):
+5
+$ FM_HOME=$LAB bin/fm-afk-return.sh check
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+catch-up wake: live-blk [key=k2] blocked: firstmate can fix it
+catch-up wake: OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+catch-up wake: OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.
+firstmate-actionable blocker: live-blk [key=k2] firstmate can fix it
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
+-- after check:
+.afk-return-blockers.LINK
+.afk-return-blockersX
+.afk-return-catchup
+.afk-return-notes
+.guard-watcher-stale-banner
+live-blk.meta
+.live-blk.open-decisions-cursor
+live-blk.status
+.status-presentation-cursor
+unrelated.txt
+.wake-queue
+symlink target intact
+
+##### S3b: TERM a running check mid-flight; no scratch survives
+attempt 1: rc=143 leftover=[] lock=0
+attempt 2: rc=143 leftover=[] lock=0
+attempt 3: rc=143 leftover=[] lock=0
+attempt 4: rc=143 leftover=[] lock=0
+attempt 5: rc=143 leftover=[] lock=1
+attempt 6: rc=143 leftover=[] lock=3
+##### S3c: next check after TERM-interrupted runs left lock owner dirs (dead pids)
+.afk-return-blockers.LINK
+.afk-return-blockersX
+.afk-return-catchup.lock
+.afk-return-catchup.lock.owner.hWMwKi
+.afk-return-catchup.lock.owner.Tp7ECt
+fm-afk-return: catch-up must finish before the captain request
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3 elapsed=5s
+-- lock entries after:
+.afk-return-blockers.LINK
+.afk-return-blockersX
+.afk-return-catchup.lock.owner.Tp7ECt
+##### S1e (non-root uid 65534): mode-000 regular .status -> refusal
+  - status file unreadable: /tmp/fm-lab.BQ1f0H/state/fresh.status; catch-up stays gated
+fm-afk-return: catch-up must finish before the captain request
+catch-up lifecycle: status file unreadable: /tmp/fm-lab.BQ1f0H/state/fresh.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+rc=3
