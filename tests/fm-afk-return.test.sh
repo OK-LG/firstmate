@@ -833,34 +833,286 @@ test_unreadable_status_file_keeps_catchup_gated() {
   pass "an unreadable status stays private and gates until a successful reread"
 }
 
-test_statusless_leftover_record_keeps_catchup_gated_until_cleanup() {
-  local dir out rc gate
-  dir="$TMP_ROOT/statusless-leftover"
+test_live_task_without_status_file_counts_as_no_open_blockers() {
+  local dir out rc gate status
+  dir="$TMP_ROOT/statusless-live-task"
   install_runner "$dir"
   gate="$dir/home/state/.afk-return-catchup"
-  # A long-merged leftover: no window, no spawn_gen, no status file. The
-  # catch-up gate must keep refusing while that record exists, matching the
-  # proven path where writing a readable status file lets return proceed.
-  printf 'kind=ship\npr=https://github.com/example/repo/pull/1\n' \
-    > "$dir/home/state/leftover.meta"
+  # A freshly spawned live task has a .meta before it appends its first status
+  # line; an absent .status counts as empty history (no open blockers), not as
+  # unreadable.
+  printf 'window=synthetic:fm-fresh\nbackend=tmux\nkind=ship\n' > "$dir/home/state/fresh.meta"
+  printf 'kind=ship\npr=https://github.com/example/repo/pull/1\n' > "$dir/home/state/leftover.meta"
   touch "$dir/home/state/.last-watcher-beat"
   : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin) || fail "a live task without a .status yet should not gate return: $out"
+  assert_contains "$out" 'catch-up clear' "a live task without a .status yet did not let ordinary work proceed"
+  assert_not_contains "$out" 'status file unreadable:' "an absent .status was reported as unreadable"
+  [ ! -e "$gate" ] || fail "a live task without a .status yet left the return gate behind"
+
+  # Alongside a real blocked: key on another live task, only the real blocker
+  # gates return, and resolving it clears catch-up even while the other task
+  # still has no .status file.
+  seed_live_blocker "$dir" tmux real-blocker
   set +e
   out=$(run_return "$dir" begin)
   rc=$?
   set -e
-  [ "$rc" -eq 3 ] || fail "a leftover without a status file should keep catch-up gated (rc=$rc): $out"
-  [ -f "$gate" ] || fail "a leftover without a status file did not retain the return gate"
-  assert_contains "$out" "status file unreadable: $dir/home/state/leftover.status; catch-up stays gated" \
-    "the gate did not name the missing leftover status"
-  assert_contains "$out" 'catch-up must finish before the captain request' \
-    "the visible return block did not name the catch-up gate"
+  [ "$rc" -eq 3 ] || fail "a real blocker alongside a statusless task should still gate (rc=$rc): $out"
+  assert_contains "$out" 'firstmate-actionable blocker: repair-task [key=real-blocker]' "the real blocker was not surfaced"
+  assert_not_contains "$out" 'status file unreadable:' "the statusless task surfaced as unreadable alongside a real blocker"
+  printf 'resolved [key=real-blocker]: resolved the real blocker\n' >> "$dir/home/state/repair-task.status"
+  out=$(run_return "$dir" check) || fail "resolving the real blocker did not clear while a statusless task existed: $out"
+  assert_contains "$out" 'catch-up clear' "resolving the real blocker did not clear catch-up"
+  [ ! -e "$gate" ] || fail "the cleared check left the return gate behind"
 
-  : > "$dir/home/state/leftover.status"
-  out=$(run_return "$dir" check) || fail "catch-up did not clear after the leftover gained a readable status: $out"
-  assert_contains "$out" 'catch-up clear' "the readable leftover status did not clear catch-up"
-  [ ! -e "$gate" ] || fail "the readable leftover status left the return gate behind"
-  pass "a status-file-less leftover record gates return; a readable status on that same record is the proven path that passes"
+  # An existing .status path that cannot be read stays a refusal: dangling
+  # symlink, directory, and (when non-root) an unreadable regular file.
+  status="$dir/home/state/fresh.status"
+  ln -s "$dir/does-not-exist" "$status"
+  set +e
+  out=$(run_return "$dir" begin)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "a dangling symlink .status must keep catch-up gated (rc=$rc): $out"
+  assert_contains "$out" "status file unreadable: $status; catch-up stays gated" "the dangling symlink .status was not refused"
+  [ -f "$gate" ] || fail "a dangling symlink .status did not retain the return gate"
+  rm -f "$status"
+
+  mkdir -p "$status"
+  set +e
+  out=$(run_return "$dir" check)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "a directory at .status must keep catch-up gated (rc=$rc): $out"
+  assert_contains "$out" "status file unreadable: $status; catch-up stays gated" "a directory at .status was not refused"
+  rmdir "$status"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    : > "$status"
+    chmod 000 "$status"
+    set +e
+    out=$(run_return "$dir" check)
+    rc=$?
+    set -e
+    chmod 600 "$status"
+    [ "$rc" -eq 3 ] || fail "an unreadable regular .status file must keep catch-up gated (rc=$rc): $out"
+    assert_contains "$out" "status file unreadable: $status; catch-up stays gated" "an unreadable regular .status file was not refused"
+    rm -f "$status"
+  fi
+
+  out=$(run_return "$dir" check) || fail "removing the unreadable .status path did not clear catch-up: $out"
+  assert_contains "$out" 'catch-up clear' "removing the unreadable .status path did not clear catch-up"
+  [ ! -e "$gate" ] || fail "clearing after removing the unreadable .status left the gate behind"
+  pass "a live task without a .status counts as no open blockers, while an existing unreadable .status stays a refusal"
+}
+
+test_retained_unreadable_status_for_torndown_task_does_not_hold_gate() {
+  local dir out rc gate dead_status live_status
+  dir="$TMP_ROOT/retained-dead-unreadable"
+  install_runner "$dir"
+  gate="$dir/home/state/.afk-return-catchup"
+  dead_status="$dir/home/state/dead-task.status"
+  live_status="$dir/home/state/live-bad.status"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+
+  # 1. A task whose unreadable status opened the gate is torn down (.meta gone):
+  # check must drop its retained status-file-unreadable line and clear the gate.
+  printf 'window=synthetic:fm-dead-task\nbackend=tmux\nkind=ship\n' > "$dir/home/state/dead-task.meta"
+  ln -s "$dir/missing-target" "$dead_status"
+  set +e
+  out=$(run_return "$dir" begin)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "the live unreadable status did not gate return (rc=$rc): $out"
+  assert_contains "$out" "status file unreadable: $dead_status; catch-up stays gated" "begin did not record the unreadable status"
+  rm -f "$dir/home/state/dead-task.meta" "$dead_status"
+  out=$(run_return "$dir" check) || fail "check stayed gated on a torn-down task's retained status-unreadable line: $out"
+  assert_contains "$out" 'catch-up clear' "check did not clear after the task was torn down"
+  assert_not_contains "$out" 'dead-task.status' "check still reported the torn-down task's unreadable status"
+  [ ! -e "$gate" ] || fail "check left the gate behind after the task was torn down"
+
+  # 2. A gate retaining a dead task's status-unreadable line alongside a SECOND
+  # live task that is currently unreadable must drop the dead task and retain
+  # only the live unreadable task.
+  printf 'window=synthetic:fm-live-bad\nbackend=tmux\nkind=ship\n' > "$dir/home/state/live-bad.meta"
+  ln -s "$dir/missing-target" "$live_status"
+  cat > "$gate" <<EOF
+schema	fm-afk-return.v1
+started	1784074271
+phase	blocked
+evidence	lifecycle	status file unreadable: $dead_status; catch-up stays gated
+EOF
+  set +e
+  out=$(run_return "$dir" check)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "the live unreadable task should still hold the gate (rc=$rc): $out"
+  assert_contains "$out" "status file unreadable: $live_status; catch-up stays gated" "check did not report the live unreadable task"
+  assert_not_contains "$out" 'dead-task.status' "check retained a torn-down task's unreadable line alongside a live failure"
+  if grep -Fq 'dead-task.status' "$gate"; then
+    fail "the rewritten gate still retained the torn-down task's status-unreadable line: $(cat "$gate")"
+  fi
+  rm -f "$dir/home/state/live-bad.meta" "$live_status"
+
+  # 3. A gate retaining a dead task's status-unreadable line alongside a live
+  # task with an open blocked: key drops the dead unreadable line and gates only
+  # on the live blocker.
+  seed_live_blocker "$dir" tmux live-key
+  cat > "$gate" <<EOF
+schema	fm-afk-return.v1
+started	1784074271
+phase	blocked
+evidence	lifecycle	status file unreadable: $dead_status; catch-up stays gated
+EOF
+  set +e
+  out=$(run_return "$dir" check)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "the live blocker should keep the gate open (rc=$rc): $out"
+  assert_contains "$out" 'firstmate-actionable blocker: repair-task [key=live-key]' "the live blocker was not listed"
+  assert_not_contains "$out" 'status file unreadable:' "the torn-down task's status-unreadable line survived alongside a live blocker"
+  if grep -Fq 'status file unreadable:' "$gate"; then
+    fail "the rewritten gate kept a dead task's status-unreadable line alongside a live blocker: $(cat "$gate")"
+  fi
+  rm -f "$dir/home/state/repair-task.meta" "$dir/home/state/repair-task.status"
+
+  # 4. A pre-existing gate with only a torn-down task's retained line plus a
+  # freshly spawned live task without a .status clears cleanly.
+  printf 'window=synthetic:fm-fresh-after\nbackend=tmux\nkind=ship\n' > "$dir/home/state/fresh-after.meta"
+  cat > "$gate" <<EOF
+schema	fm-afk-return.v1
+started	1784074271
+phase	blocked
+evidence	lifecycle	status file unreadable: $dead_status; catch-up stays gated
+EOF
+  out=$(run_return "$dir" check) || fail "check did not clear a dead task's retained line with a statusless live task: $out"
+  assert_contains "$out" 'catch-up clear' "check did not clear catch-up"
+  assert_not_contains "$out" 'dead-task.status' "check echoed the dead task's retained line"
+  [ ! -e "$gate" ] || fail "check left the gate behind"
+  pass "retained status-file-unreadable lines for torn-down tasks are pruned and never hold the gate shut"
+}
+
+test_leaked_scratch_files_cleaned_on_next_run_and_interrupt() {
+  local dir out rc gate state f leaked keep_other keep_unrelated keep_link link_target pid i saw_scratch
+  dir="$TMP_ROOT/leaked-scratch"
+  install_runner "$dir"
+  state="$dir/home/state"
+  gate="$state/.afk-return-catchup"
+  touch "$state/.last-watcher-beat"
+  : > "$state/.fake-drain"
+
+  # Seed leaked scratch files from an earlier interrupted run alongside
+  # unrelated files and a symlink that must never be touched.
+  leaked=(
+    "$state/.afk-return-blockers.leaked1"
+    "$state/.afk-return-drain.leaked2"
+    "$state/.afk-return-evidence.leaked3"
+    "$state/.afk-return-evidence-filter.leaked4"
+    "$state/.afk-return-superseded-filter.leaked5"
+    "$state/.afk-return-catchup.pending.leaked6"
+  )
+  keep_other="$state/.afk-return-other.keep"
+  keep_unrelated="$state/unrelated.tmp"
+  link_target="$dir/symlink-target.keep"
+  keep_link="$state/.afk-return-evidence.symlink"
+  for f in "${leaked[@]}"; do
+    printf 'stale\n' > "$f"
+  done
+  printf 'keep-other\n' > "$keep_other"
+  printf 'keep-unrelated\n' > "$keep_unrelated"
+  printf 'target-content\n' > "$link_target"
+  ln -s "$link_target" "$keep_link"
+  seed_live_blocker "$dir" tmux scratch-gate
+  printf 'schema\tfm-afk-return.v1\nstarted\t1784074271\nphase\tblocked\n' > "$gate"
+
+  # Read-only guard must not mutate or sweep any files.
+  set +e
+  out=$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$state" "$dir/bin/fm-afk-return.sh" guard 2>&1)
+  rc=$?
+  set -e
+  [ "$rc" -eq 4 ] || fail "guard should report pending catch-up (rc=$rc): $out"
+  for f in "${leaked[@]}"; do
+    [ -f "$f" ] || fail "read-only guard deleted scratch file $f"
+  done
+
+  # A gated check (rc=3) sweeps leaked scratch files and leaves the gate and
+  # unrelated files intact.
+  set +e
+  out=$(run_return "$dir" check)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "check should stay gated on the live blocker (rc=$rc): $out"
+  [ -f "$gate" ] || fail "scratch sweep deleted the durable gate file"
+  for f in "${leaked[@]}"; do
+    [ ! -e "$f" ] || fail "gated check did not sweep leaked scratch file $f"
+  done
+  [ -f "$keep_other" ] || fail "scratch sweep deleted unrelated file $keep_other"
+  [ -f "$keep_unrelated" ] || fail "scratch sweep deleted unrelated file $keep_unrelated"
+  [ -L "$keep_link" ] || fail "scratch sweep deleted symlink $keep_link"
+  [ "$(cat "$link_target")" = target-content ] || fail "scratch sweep modified symlink target"
+
+  # Re-seed leaked scratch files and resolve the blocker; a clearing check
+  # (rc=0) also sweeps them without touching unrelated files.
+  for f in "${leaked[@]}"; do
+    printf 'stale-again\n' > "$f"
+  done
+  printf 'resolved [key=scratch-gate]: cleared\n' >> "$state/repair-task.status"
+  out=$(run_return "$dir" check) || fail "clearing check failed: $out"
+  assert_contains "$out" 'catch-up clear' "clearing check did not clear"
+  for f in "${leaked[@]}"; do
+    [ ! -e "$f" ] || fail "clearing check did not sweep leaked scratch file $f"
+  done
+  [ -f "$keep_other" ] && [ -f "$keep_unrelated" ] && [ -L "$keep_link" ] \
+    || fail "clearing check removed an unrelated file"
+  rm -f "$keep_link" "$dir/home/state/repair-task.meta" "$dir/home/state/repair-task.status"
+
+  # An interrupted run (SIGTERM) cleans up its own scratch files via trap and
+  # releases its lock.
+  cat > "$dir/bin/fm-wake-drain.sh" <<SH
+#!/usr/bin/env bash
+: > "$dir/drain-started"
+i=0
+while [ ! -e "$dir/release-drain" ] && [ "\$i" -lt 200 ]; do
+  sleep 0.05
+  i=\$((i + 1))
+done
+exit 0
+SH
+  chmod +x "$dir/bin/fm-wake-drain.sh"
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$state" "$dir/bin/fm-afk-return.sh" begin >"$dir/term.out" 2>&1 &
+  pid=$!
+  i=0
+  while [ ! -e "$dir/drain-started" ] && [ "$i" -lt 200 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  [ -e "$dir/drain-started" ] || { kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fail "fake drain never started"; }
+  saw_scratch=0
+  for f in "$state"/.afk-return-evidence.*; do
+    [ -f "$f" ] && [ ! -L "$f" ] && saw_scratch=1
+  done
+  [ "$saw_scratch" -eq 1 ] || { : > "$dir/release-drain"; wait "$pid" 2>/dev/null || true; fail "expected active scratch file while drain was running"; }
+  kill -TERM "$pid" 2>/dev/null || true
+  : > "$dir/release-drain"
+  set +e
+  wait "$pid"
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || fail "SIGTERM-interrupted run exited 0 unexpectedly"
+  for f in \
+    "$state"/.afk-return-blockers.* \
+    "$state"/.afk-return-drain.* \
+    "$state"/.afk-return-evidence.* \
+    "$state"/.afk-return-evidence-filter.* \
+    "$state"/.afk-return-superseded-filter.* \
+    "$state"/.afk-return-catchup.pending.*; do
+    [ ! -e "$f" ] || fail "SIGTERM-interrupted run leaked scratch file $f"
+  done
+  [ ! -e "$state/.afk-return-catchup.lock" ] || fail "SIGTERM-interrupted run left its lock behind"
+  [ -f "$keep_other" ] && [ -f "$keep_unrelated" ] || fail "SIGTERM cleanup deleted unrelated files"
+  pass "leaked scratch files are swept on the next run and cleaned on interrupt without touching unrelated files"
 }
 
 test_statusful_leftover_record_lets_catchup_clear() {
@@ -1373,7 +1625,9 @@ test_missing_epoch_record_stays_required_after_disappearing
 test_unreadable_outcome_store_keeps_catchup_gated
 test_failed_held_listing_keeps_catchup_gated
 test_unreadable_status_file_keeps_catchup_gated
-test_statusless_leftover_record_keeps_catchup_gated_until_cleanup
+test_live_task_without_status_file_counts_as_no_open_blockers
+test_retained_unreadable_status_for_torndown_task_does_not_hold_gate
+test_leaked_scratch_files_cleaned_on_next_run_and_interrupt
 test_statusful_leftover_record_lets_catchup_clear
 test_return_guard_refuses_while_the_record_exists
 test_return_brief_health_leads_with_a_gap
