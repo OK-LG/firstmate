@@ -896,9 +896,13 @@ test_home_without_branch_is_untouched() {
   out=$(env -u PI_CODING_AGENT -u FM_SUPERVISION_ACTOR FM_TEST_HARNESS=codex STATE="$home/state" bash -c '
     . "$1"
     fm_lease_guard task-none "probe"
-    if [ -e "$STATE/.fm-lease-command.lock" ]; then echo lock-taken; else echo no-lock; fi
+    engaged=no-lock
+    for held in "$STATE/.fm-lease-command.lock" "$STATE"/.fm-lease-guard.task-none.*; do
+      [ ! -e "$held" ] && [ ! -L "$held" ] || engaged=lock-taken
+    done
+    echo "$engaged"
   ' _ "$ROOT/bin/fm-lease-lib.sh" 2>&1)
-  [ "$out" = no-lock ] || fail "an unmarked guard with no lease file engaged the lease-command lock: $out"
+  [ "$out" = no-lock ] || fail "an unmarked guard with no lease file engaged the lease guard: $out"
 
   # A stale Pi marker and a leftover lease cannot bind a no-lock Claude home;
   # the guard removes the leftover and passes silently.
@@ -1058,7 +1062,11 @@ test_host_home_unmarked_guard_excludes_the_first_claim() {
     env -u PI_CODING_AGENT -u FM_SUPERVISION_ACTOR CLAUDECODE=1 FM_TEST_HARNESS="$1" FM_HOME="$home" STATE="$home/state" bash -c '
       . "$1"
       fm_lease_guard task-first "probe"
-      if [ -e "$STATE/.fm-lease-command.lock" ]; then echo lock-taken; else echo no-lock; fi
+      engaged=no-lock
+      for held in "$STATE/.fm-lease-command.lock" "$STATE"/.fm-lease-guard.task-first.*; do
+        [ ! -e "$held" ] && [ ! -L "$held" ] || engaged=lock-taken
+      done
+      echo "$engaged"
       fm_lease_guard_release
     ' _ "$ROOT/bin/fm-lease-lib.sh" 2>&1
   }
@@ -1068,12 +1076,12 @@ test_host_home_unmarked_guard_excludes_the_first_claim() {
     for harness in claude codex; do
       [ "$line:$harness" != -:claude ] || continue
       out=$(probe_lock "$harness")
-      [ "$out" = no-lock ] || fail "a $harness home whose config/supervision-host is ${line/-/absent} engaged the lease-command lock: $out"
+      [ "$out" = no-lock ] || fail "a $harness home whose config/supervision-host is ${line/-/absent} engaged the lease guard: $out"
     done
   done
   rm -f "$home/config/supervision-host" "$home/config/supervision-host-off"
   out=$(probe_lock claude)
-  [ "$out" = lock-taken ] || fail "a Claude home without config/supervision-host runs the host, so its unmarked guard must take the lease-command lock: $out"
+  [ "$out" = lock-taken ] || fail "a Claude home without config/supervision-host runs the host, so its unmarked guard must engage the lease guard: $out"
 
   : > "$home/config/supervision-host"
   # The positional parameter belongs to the nested shell.
@@ -1300,6 +1308,107 @@ test_guard_holds_exclusivity_through_mutation() {
   wait "$claim_pid"; claim_status=$?
   [ "$claim_status" -eq 0 ] || fail "claim did not proceed after guarded mutation ended: $claim_status"
   pass "lease guard excludes a concurrent actor for the complete mutation"
+}
+
+# A guarded mutation holds the home-wide lease-command lock only for its check
+# and holds its task through a guard marker, so the same actor's guards and
+# the other actor's claims for OTHER tasks proceed at once, while the other
+# actor's guard of the same task still waits. A guard whose process died
+# blocks nothing, and sweep removes its marker.
+test_guard_holds_only_its_task_during_the_mutation() {
+  local home operation_pid probe_pid status i dead
+  home="$TMP_ROOT/guard-task-scope-home"
+  mkdir -p "$home/state"
+  printf '%s\n' "$$" > "$home/state/.lock"
+
+  # The positional parameter belongs to the nested shell.
+  # shellcheck disable=SC2016
+  PI_CODING_AGENT=true STATE="$home/state" FM_TEST_READY="$home/operation-ready" \
+    FM_TEST_RELEASE="$home/operation-release" bash -c '
+      . "$1"
+      fm_lease_guard task-a "probe"
+      trap "fm_lease_guard_release" EXIT
+      : > "$FM_TEST_READY"
+      i=0
+      while [ ! -e "$FM_TEST_RELEASE" ] && [ "$i" -lt 1500 ]; do sleep 0.01; i=$((i + 1)); done
+    ' _ "$ROOT/bin/fm-lease-lib.sh" &
+  operation_pid=$!
+  while [ ! -e "$home/operation-ready" ]; do sleep 0.01; done
+  [ ! -e "$home/state/.fm-lease-command.lock" ] && [ ! -L "$home/state/.fm-lease-command.lock" ] \
+    || { : > "$home/operation-release"; fail "the guard kept the home-wide lease-command lock across its mutation"; }
+
+  # finishes_within <tenths> <command...>: 0 iff the command exits 0 in time.
+  finishes_within() {
+    local limit=$1 pid n=0
+    shift
+    "$@" >/dev/null 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt "$limit" ]; do sleep 0.1; n=$((n + 1)); done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 1
+    fi
+    wait "$pid"
+  }
+  # shellcheck disable=SC2016
+  finishes_within 50 env PI_CODING_AGENT=true STATE="$home/state" bash -c \
+    '. "$1"; fm_lease_guard task-b "probe"; fm_lease_guard_release' _ "$ROOT/bin/fm-lease-lib.sh" \
+    || { : > "$home/operation-release"; fail "a guard of another task waited for an unrelated guarded mutation"; }
+  # shellcheck disable=SC2016
+  finishes_within 50 env PI_CODING_AGENT=true STATE="$home/state" bash -c \
+    '. "$1"; fm_lease_guard task-a "probe"; fm_lease_guard_release' _ "$ROOT/bin/fm-lease-lib.sh" \
+    || { : > "$home/operation-release"; fail "a same-actor guard of the task waited for its own actor's guarded mutation"; }
+  finishes_within 50 env PI_CODING_AGENT=true FM_HOME="$home" FM_SUPERVISION_ACTOR=branch FM_LEASE_HOLDER_PID=$$ \
+    "$ROOT/bin/fm-lease.sh" claim task-b --actor branch \
+    || { : > "$home/operation-release"; fail "the other actor's claim of another task waited for an unrelated guarded mutation"; }
+
+  # shellcheck disable=SC2016
+  PI_CODING_AGENT=true FM_SUPERVISION_ACTOR=branch STATE="$home/state" FM_TEST_DONE="$home/branch-guard-done" bash -c '
+    . "$1"
+    fm_lease_guard task-a "probe"
+    : > "$FM_TEST_DONE"
+    fm_lease_guard_release
+  ' _ "$ROOT/bin/fm-lease-lib.sh" &
+  probe_pid=$!
+  sleep 0.3
+  [ ! -e "$home/branch-guard-done" ] \
+    || { : > "$home/operation-release"; fail "the other actor's guard of the same task overlapped the guarded mutation"; }
+  : > "$home/operation-release"
+  wait "$operation_pid" || fail "task-scope guarded mutation fixture failed"
+  wait "$probe_pid"; status=$?
+  [ "$status" -eq 0 ] && [ -e "$home/branch-guard-done" ] \
+    || fail "the other actor's guard did not proceed after the guarded mutation ended: $status"
+
+  # A guard killed outright leaves a marker naming a dead process.
+  # shellcheck disable=SC2016
+  PI_CODING_AGENT=true STATE="$home/state" FM_TEST_READY="$home/killed-ready" bash -c '
+    . "$1"
+    fm_lease_guard task-c "probe"
+    : > "$FM_TEST_READY"
+    exec sleep 30
+  ' _ "$ROOT/bin/fm-lease-lib.sh" &
+  operation_pid=$!
+  i=0
+  while [ ! -e "$home/killed-ready" ] && [ "$i" -lt 500 ]; do sleep 0.01; i=$((i + 1)); done
+  kill -KILL "$operation_pid" 2>/dev/null
+  wait "$operation_pid" 2>/dev/null
+  finishes_within 50 env PI_CODING_AGENT=true FM_HOME="$home" FM_SUPERVISION_ACTOR=branch FM_LEASE_HOLDER_PID=$$ \
+    "$ROOT/bin/fm-lease.sh" claim task-c --actor branch \
+    || fail "a dead guard's marker blocked the other actor's claim"
+  [ -z "$(find "$home/state" -name '.fm-lease-guard.task-c.*')" ] || fail "the claim kept a dead guard's marker"
+
+  dead=999999
+  while kill -0 "$dead" 2>/dev/null; do dead=$((dead + 1)); done
+  : > "$home/state/.fm-lease-guard.task-d.main.$dead"
+  : > "$home/state/.fm-lease-guard.task-e.main.$$"
+  mkdir "$home/state/.fm-lease-command.lock.owner.dead"
+  printf '%s\n' "$dead" > "$home/state/.fm-lease-command.lock.owner.dead/pid"
+  FM_HOME="$home" "$ROOT/bin/fm-lease.sh" sweep || fail "sweep failed with guard markers present"
+  [ ! -e "$home/state/.fm-lease-guard.task-d.main.$dead" ] || fail "sweep kept a dead guard's marker"
+  [ -e "$home/state/.fm-lease-guard.task-e.main.$$" ] || fail "sweep removed a live guard's marker"
+  [ ! -e "$home/state/.fm-lease-command.lock.owner.dead" ] || fail "sweep kept a dead lease-command lock owner directory"
+  pass "a guarded mutation holds only its task; other tasks and its own actor proceed, and dead guards block nothing"
 }
 
 test_claim_refuses_the_other_actors_name_loudly() {
@@ -1685,6 +1794,7 @@ test_claim_with_a_holder_pinned_before_a_reanchor_records_the_lock_holder
 test_concurrent_stale_lease_claims_have_one_winner
 test_guard_stale_clear_cannot_delete_a_new_claim
 test_guard_holds_exclusivity_through_mutation
+test_guard_holds_only_its_task_during_the_mutation
 test_claim_refuses_the_other_actors_name_loudly
 test_release_actor_drops_only_that_actors_leases
 test_branch_cannot_force_teardown_or_directly_relaunch

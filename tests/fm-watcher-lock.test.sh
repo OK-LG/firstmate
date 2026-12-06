@@ -528,6 +528,139 @@ test_lock_single_winner_under_concurrency() {
   pass "concurrent fm_lock_try_acquire yields exactly one winner"
 }
 
+# Twenty processes waiting behind one held lock must poll without forking:
+# each poll confirms the verified holder with builtins and backs off to a 0.4s
+# ceiling, so the steady-state processes are about one sleep per waiter per
+# 0.4s plus a full attempt every _FM_LOCK_WAIT_REVERIFY seconds. Polling with a
+# full attempt every 0.1s starts about 1000 processes per second here, so the
+# bound of 200 still catches that. Every external command a waiter runs goes
+# through a counting shim, and once the holder releases, every waiter acquires
+# exactly one at a time.
+test_lock_waiters_poll_without_forking() {
+  local dir state lockdir shim counter name real holder i pids pid before after spawned
+  local waiters=20 window=3 per_second_bound=200 started
+  dir=$(make_case lock-waiter-spawn-rate)
+  state="$dir/state"
+  lockdir="$state/.contend.lock"
+  shim="$dir/spawnbin"
+  counter="$dir/spawns"
+  mkdir -p "$shim"
+  : > "$counter"
+  for name in basename cat cut date dirname head ln mkdir mktemp mv od ps readlink rm rmdir sleep stat tr uname; do
+    real=$(command -v "$name" 2>/dev/null) || continue
+    case "$real" in /*) ;; *) continue ;; esac
+    printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$counter" "$real" > "$shim/$name"
+    chmod +x "$shim/$name"
+  done
+
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$2" || exit 10
+    : > "$3"
+    while [ ! -e "$4" ]; do sleep 0.05; done
+    fm_lock_release "$2"
+  ' _ "$LIB" "$lockdir" "$dir/holder.ready" "$dir/holder.release" &
+  holder=$!
+  i=0
+  while [ "$i" -lt 100 ] && [ ! -e "$dir/holder.ready" ]; do sleep 0.05; i=$((i + 1)); done
+  [ -e "$dir/holder.ready" ] || { kill "$holder" 2>/dev/null; fail "spawn-rate fixture holder never acquired"; }
+
+  pids=
+  i=1
+  while [ "$i" -le "$waiters" ]; do
+    PATH="$shim:$PATH" FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1"
+      : > "$3/started.$4"
+      fm_lock_acquire_wait "$2" || exit 10
+      mkdir "$3/inside" 2>/dev/null || printf "%s\n" "$4" >> "$3/overlaps"
+      printf "%s\n" "$4" >> "$3/order"
+      sleep 0.05
+      rmdir "$3/inside"
+      fm_lock_release "$2"
+    ' _ "$LIB" "$lockdir" "$dir" "$i" &
+    pids="$pids $!"
+    i=$((i + 1))
+  done
+  i=0
+  while [ "$i" -lt 200 ]; do
+    started=$(find "$dir" -maxdepth 1 -name 'started.*' | wc -l | tr -d ' ')
+    [ "$started" -ge "$waiters" ] && break
+    sleep 0.05
+    i=$((i + 1))
+  done
+  [ "$started" -ge "$waiters" ] || { : > "$dir/holder.release"; fail "only $started of $waiters waiters started"; }
+  # Let every waiter make its verified first attempt and reach the ceiling.
+  sleep 2
+  before=$(wc -l < "$counter" | tr -d ' ')
+  sleep "$window"
+  after=$(wc -l < "$counter" | tr -d ' ')
+  spawned=$((after - before))
+  [ ! -e "$dir/order" ] || { : > "$dir/holder.release"; fail "a waiter acquired a lock its live holder still held"; }
+
+  : > "$dir/holder.release"
+  wait "$holder" || fail "spawn-rate fixture holder did not release cleanly"
+  for pid in $pids; do
+    wait "$pid" || fail "a waiter failed to acquire after the release"
+  done
+  [ "$spawned" -lt $((per_second_bound * window)) ] \
+    || fail "$waiters waiters behind a held lock started $spawned processes in ${window}s (bound: fewer than $per_second_bound per second)"
+  [ ! -e "$dir/overlaps" ] || fail "waiters held the lock at the same time: $(tr '\n' ' ' < "$dir/overlaps")"
+  [ "$(sort -u "$dir/order" | wc -l | tr -d ' ')" -eq "$waiters" ] \
+    || fail "not every waiter acquired exactly once: $(tr '\n' ' ' < "$dir/order")"
+  [ ! -e "$lockdir" ] && [ ! -L "$lockdir" ] || fail "the lock remained after the last waiter released"
+  for pid in "$lockdir".owner.* "$lockdir".steal.owner.*; do
+    [ ! -e "$pid" ] || fail "contended waits left an owner directory behind: $pid"
+  done
+  pass "$waiters waiters behind a held lock started $spawned processes in ${window}s, then each acquired once and alone"
+}
+
+# Owner directories that no live process can use - an empty staging directory
+# whose creator never recorded a pid, a dead recorded holder, a dead holder
+# with a racing creator's stray link inside, and a dead steal-mutex owner -
+# are removed after a contended acquire. A fresh empty staging directory and a
+# live holder's directory stay.
+test_lock_contended_acquire_sweeps_dead_owner_directories() {
+  local dir state lockdir dead holder i kept gone
+  dir=$(make_case lock-owner-sweep)
+  state="$dir/state"
+  lockdir="$state/.contend.lock"
+  dead=$(dead_pid)
+  mkdir "$lockdir.owner.oldempty" "$lockdir.owner.freshempty" "$lockdir.owner.deadpid" \
+    "$lockdir.owner.deadstray" "$lockdir.steal.owner.deadsteal" "$lockdir.owner.live"
+  touch -t 202001010000 "$lockdir.owner.oldempty"
+  printf '%s\n' "$dead" > "$lockdir.owner.deadpid/pid"
+  printf 'proc-starttime=1\n' > "$lockdir.owner.deadpid/pid-start"
+  printf '%s\n' "$dead" > "$lockdir.owner.deadstray/pid"
+  ln -s "$lockdir.owner.freshempty" "$lockdir.owner.deadstray/.contend.lock.owner.freshempty"
+  printf '%s\n' "$dead" > "$lockdir.steal.owner.deadsteal/pid"
+  printf '%s\n' "$$" > "$lockdir.owner.live/pid"
+
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$2" || exit 10
+    : > "$3"
+    sleep 0.5
+    fm_lock_release "$2"
+  ' _ "$LIB" "$lockdir" "$dir/holder.ready" &
+  holder=$!
+  i=0
+  while [ "$i" -lt 100 ] && [ ! -e "$dir/holder.ready" ]; do sleep 0.05; i=$((i + 1)); done
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$2" || exit 10
+    fm_lock_release "$2"
+  ' _ "$LIB" "$lockdir" || fail "the contended waiter did not acquire"
+  wait "$holder" || fail "owner-sweep fixture holder failed"
+  for gone in oldempty deadpid deadstray; do
+    [ ! -e "$lockdir.owner.$gone" ] || fail "a contended acquire left the dead owner directory $gone"
+  done
+  [ ! -e "$lockdir.steal.owner.deadsteal" ] || fail "a contended acquire left a dead steal-mutex owner directory"
+  for kept in freshempty live; do
+    [ -d "$lockdir.owner.$kept" ] || fail "a contended acquire removed the usable owner directory $kept"
+  done
+  pass "a contended acquire removes dead and orphaned owner directories and keeps usable ones"
+}
+
 test_lock_steals_dead_pid_lock() {
   local dir state lockdir dead rc newpid
   dir=$(make_case lock-dead-steal)
@@ -2822,6 +2955,8 @@ test_watch_replaces_live_holder_with_legacy_local_time_identity
 test_watch_replaced_holder_stands_down_after_successor_exits
 test_guard_warnings
 test_lock_single_winner_under_concurrency
+test_lock_waiters_poll_without_forking
+test_lock_contended_acquire_sweeps_dead_owner_directories
 test_lock_steals_dead_pid_lock
 test_lock_stale_steal_single_winner_under_concurrency
 test_lock_reclaims_dead_steal_owner_without_nested_markers

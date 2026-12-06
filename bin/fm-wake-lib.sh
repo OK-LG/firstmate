@@ -757,6 +757,13 @@ fm_lock_try_create() {
   local lockdir=$1 allowed_steal_owner=${2:-} ownerdir=
   local FM_LOCK_PENDING_PREVIOUS_PID FM_LOCK_PENDING_PID=
   FM_LOCK_OWNER_DIR=
+  # A held lock needs no staging directory: refuse with test builtins before
+  # mktemp, so contention neither forks nor leaves owner directories behind
+  # when a signal lands between staging and discard. The check after staging
+  # still decides any race.
+  if [ -e "$lockdir" ] || [ -L "$lockdir" ]; then
+    return 1
+  fi
   if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
     # This bash also applies nounset to ${!:-}; isolate the safe probe.
     FM_LOCK_PENDING_PREVIOUS_PID=$(set +u; printf '%s' "$!")
@@ -790,7 +797,9 @@ fm_lock_try_create() {
     fm_lock_discard_owner "$ownerdir"
     return 1
   fi
-  ln -s "$ownerdir" "$lockdir" 2>/dev/null &
+  # -n refuses an existing link to a directory instead of creating a stray
+  # link inside the holder's owner directory, which would block its rmdir.
+  ln -sn "$ownerdir" "$lockdir" 2>/dev/null &
   FM_LOCK_PENDING_PID=$!
   if wait "$FM_LOCK_PENDING_PID" && fm_lock_points_to_owner "$lockdir" "$ownerdir"; then
     if fm_lock_claim "$lockdir" "$ownerdir" "$allowed_steal_owner"; then
@@ -1655,23 +1664,90 @@ fm_lock_parent_gone() {  # <lockdir>
   [ ! -d "$parent" ]
 }
 
-# Wait for a lock without a contention deadline. The 0.1s retry serves short
-# critical sections, where a wider interval would delay every handoff between
-# the watcher and its writers. It returns 1 within 0.2s of its parent's removal
-# (fm_lock_parent_gone) instead of polling for a lock that can never exist.
+# Contended waits poll without forking. After a failed fm_lock_try_acquire has
+# verified a live holder (pid plus recorded start time), each later poll only
+# confirms with test, read, and kill builtins that the same owner record still
+# holds the lock under the same live pid; any change, and every
+# _FM_LOCK_WAIT_REVERIFY seconds regardless, falls back to the full attempt,
+# which owns reclaim. The retry interval starts at 0.1s, which serves short
+# critical sections, and doubles to a 0.4s ceiling, so a waiter behind a long
+# hold costs about one sleep process per 0.4s instead of several processes
+# every 0.1s. A wider ceiling delays the next holder by up to that ceiling
+# after each release, which pushes a freshly launched process-event runner
+# past the launch confirmation window (FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS)
+# on a loaded host. The helpers below share the waiting frame's _fm_wait_*
+# locals through bash dynamic scope.
+_FM_LOCK_WAIT_REVERIFY=5
+
+# fm_lock_backoff_sleep <delay-variable>: sleep the named variable's delay,
+# then advance it along 0.1 0.2 0.4 for the next poll.
+fm_lock_backoff_sleep() {
+  local fm_backoff_delay=${!1:-0.1}
+  sleep "$fm_backoff_delay"
+  case "$fm_backoff_delay" in
+    0.1) fm_backoff_delay=0.2 ;;
+    *) fm_backoff_delay=0.4 ;;
+  esac
+  printf -v "$1" '%s' "$fm_backoff_delay"
+}
+
+# Remember the holder a failed attempt reported, once its record is verified.
+_fm_lock_wait_remember() {  # <lockdir>
+  local lockdir=$1 pid=${FM_LOCK_HELD_PID:-} owner
+  _fm_wait_pid=
+  _fm_wait_owner=
+  case "$pid" in ''|*[!0-9]*|0) return 0 ;; esac
+  if [ -L "$lockdir" ]; then
+    owner=$(fm_lock_link_owner "$lockdir" 2>/dev/null) || return 0
+    [ -d "$owner" ] && [ "$lockdir" -ef "$owner" ] || return 0
+  elif [ -d "$lockdir" ]; then
+    owner=$lockdir
+  else
+    return 0
+  fi
+  fm_lock_holder_alive "$lockdir" "$pid" || return 0
+  _fm_wait_pid=$pid
+  _fm_wait_owner=$owner
+  _fm_wait_until=$((SECONDS + _FM_LOCK_WAIT_REVERIFY))
+}
+
+# True while the remembered holder still holds the lock. Builtins only.
+_fm_lock_wait_still_held() {  # <lockdir>
+  local lockdir=$1 pid=
+  [ -n "$_fm_wait_pid" ] && [ "$SECONDS" -lt "$_fm_wait_until" ] || return 1
+  if [ "$_fm_wait_owner" = "$lockdir" ]; then
+    [ -d "$lockdir" ] && [ ! -L "$lockdir" ] || return 1
+  else
+    [ -L "$lockdir" ] && [ "$lockdir" -ef "$_fm_wait_owner" ] || return 1
+  fi
+  { IFS= read -r pid < "$lockdir/pid"; } 2>/dev/null || [ -n "$pid" ] || return 1
+  [ "$pid" = "$_fm_wait_pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+# Wait for a lock without a contention deadline, polling as described above.
+# It returns 1 within 0.2s of its parent's removal (fm_lock_parent_gone)
+# instead of polling for a lock that can never exist.
 # Callers that handle failure may opt into --refuse-unreapable to refuse a
 # stale real directory that cannot be removed, naming its exact path. The
 # ordinary wait and live contention retain their behavior without a deadline.
 fm_lock_acquire_wait() {
   local lockdir=$1 refuse_unreapable=${2:-}
-  while ! fm_lock_try_acquire "$lockdir"; do
-    if [ "$refuse_unreapable" = --refuse-unreapable ] && [ -n "${FM_LOCK_RECLAIM_FAILED_PATH:-}" ]; then
-      echo "error: cannot reclaim lock directory $FM_LOCK_RECLAIM_FAILED_PATH; inspect its contents and permissions" >&2
-      return 1
+  local _fm_wait_delay=0.1 _fm_wait_pid='' _fm_wait_owner='' _fm_wait_until=0 contended=''
+  while :; do
+    if ! _fm_lock_wait_still_held "$lockdir"; then
+      fm_lock_try_acquire "$lockdir" && break
+      if [ "$refuse_unreapable" = --refuse-unreapable ] && [ -n "${FM_LOCK_RECLAIM_FAILED_PATH:-}" ]; then
+        echo "error: cannot reclaim lock directory $FM_LOCK_RECLAIM_FAILED_PATH; inspect its contents and permissions" >&2
+        return 1
+      fi
+      ! fm_lock_parent_gone "$lockdir" || return 1
+      _fm_lock_wait_remember "$lockdir"
     fi
-    ! fm_lock_parent_gone "$lockdir" || return 1
-    sleep 0.1
+    contended=1
+    fm_lock_backoff_sleep _fm_wait_delay
   done
+  [ -z "$contended" ] || fm_lock_sweep_dead_owners "$lockdir" "$_FM_LOCK_SWEEP_BATCH"
+  return 0
 }
 
 # Bounded in-process variant of fm_lock_acquire_wait for the watcher's EXIT
@@ -1690,8 +1766,14 @@ fm_lock_acquire_wait() {
 # dead, returns at the original bound.
 fm_lock_acquire_wait_max() {  # <lockdir> <max-seconds>
   local lockdir=$1 seconds=$2 deadline grace_deadline='' pid
+  local _fm_wait_delay=0.1 _fm_wait_pid='' _fm_wait_owner='' _fm_wait_until=0 contended=''
   deadline=$((SECONDS + seconds))
-  while ! fm_lock_try_acquire "$lockdir"; do
+  while :; do
+    if ! _fm_lock_wait_still_held "$lockdir"; then
+      fm_lock_try_acquire "$lockdir" && break
+      _fm_lock_wait_remember "$lockdir"
+    fi
+    contended=1
     if [ "$SECONDS" -ge "$deadline" ]; then
       pid=$(cat "$lockdir/pid" 2>/dev/null || true)
       case "$pid" in
@@ -1706,8 +1788,10 @@ fm_lock_acquire_wait_max() {  # <lockdir> <max-seconds>
         *) return 1 ;;
       esac
     fi
-    sleep 0.1
+    fm_lock_backoff_sleep _fm_wait_delay
   done
+  [ -z "$contended" ] || fm_lock_sweep_dead_owners "$lockdir" "$_FM_LOCK_SWEEP_BATCH"
+  return 0
 }
 
 # Acquire in the timed helper process, then transfer the lock record to the
@@ -1830,6 +1914,50 @@ fm_lock_release() {
   [ "$pid" = "$current" ] || return 0
   fm_lock_clean_known_files "$lockdir"
   rmdir "$lockdir" 2>/dev/null || true
+}
+
+# fm_lock_sweep_dead_owners <lockdir> [max-removals]
+# Remove owner directories of <lockdir> and of its steal mutex that no live
+# process can still use: a recorded holder that is provably dead
+# (fm_lock_holder_alive), or no recorded pid at all after
+# _FM_LOCK_OWNER_ORPHAN_AGE seconds, since an acquirer records its pid
+# immediately after staging. A process killed between staging and discard, or
+# a stray link a racing creator left inside an owner directory, leaves exactly
+# these. The directory a lock currently names is never touched, because
+# reclaiming a dead holder's lock stays fm_lock_try_acquire's job, and reaper
+# tombstones keep their election semantics. Silent and best-effort. The wait
+# helpers run it after every contended acquisition, where killed waiters leave
+# these, removing at most _FM_LOCK_SWEEP_BATCH per call so a large backlog
+# drains across acquisitions instead of stalling one holder; a caller may also
+# run it directly, where a max of 0 removes every one.
+_FM_LOCK_SWEEP_BATCH=32
+_FM_LOCK_OWNER_ORPHAN_AGE=300
+fm_lock_sweep_dead_owners() {
+  local lockdir=$1 max=${2:-0} removed=0 lock_abs base owner pid stray
+  lock_abs=$(fm_lock_abs_path "$lockdir" 2>/dev/null) || return 0
+  base=${lock_abs##*/}
+  for owner in "$lock_abs".owner.* "$lock_abs".steal.owner.*; do
+    [ -d "$owner" ] && [ ! -L "$owner" ] || continue
+    case "$owner" in *.reaped.*) continue ;; esac
+    if [ "$lock_abs" -ef "$owner" ] || [ "$lock_abs.steal" -ef "$owner" ]; then
+      continue
+    fi
+    pid=
+    { IFS= read -r pid < "$owner/pid"; } 2>/dev/null || true
+    case "$pid" in
+      ''|*[!0-9]*)
+        [ "$(fm_path_age "$owner")" -ge "$_FM_LOCK_OWNER_ORPHAN_AGE" ] || continue
+        ;;
+      *) ! fm_lock_holder_alive "$owner" "$pid" || continue ;;
+    esac
+    for stray in "$owner/$base".owner.* "$owner/$base".steal.owner.*; do
+      [ ! -L "$stray" ] || rm -f "$stray" 2>/dev/null || true
+    done
+    fm_lock_discard_owner "$owner"
+    [ -d "$owner" ] || removed=$((removed + 1))
+    [ "$max" -eq 0 ] || [ "$removed" -lt "$max" ] || break
+  done
+  return 0
 }
 
 fm_meta_lock_path() {
