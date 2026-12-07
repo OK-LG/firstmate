@@ -618,9 +618,8 @@ cmd_retire() {
   FM_HOME="$TARGET_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$TARGET_HOME/state" \
     FM_CONFIG_OVERRIDE="$TARGET_HOME/config" "$SCRIPT_DIR/fm-guard.sh" || true
   FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
-    FM_STATE_OVERRIDE="$target_real/state/parent-route" \
-    FM_DATA_OVERRIDE="$target_real/data/.parent-route" \
-    FM_CONFIG_OVERRIDE="$target_real/config" FM_TEARDOWN_GUARD_DONE=1 \
+    FM_STATE_OVERRIDE="$CONTROL_STATE" FM_DATA_OVERRIDE="$CONTROL_DATA" \
+    FM_CONFIG_OVERRIDE="$TARGET_HOME/config" FM_TEARDOWN_GUARD_DONE=1 \
     FM_REMOTE_RETIRE_RESUME="${resume:-0}" \
     "$SCRIPT_DIR/fm-teardown.sh" "$id" ${force:+"$force"}
 }

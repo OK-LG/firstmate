@@ -352,6 +352,27 @@ for mode in '' --force; do
 done
 pass "half-deleted home without parent-route meta refuses forced and non-forced retirement"
 
+# --- Test 3b: Home recorded through a symlinked parent still resumes forced retirement ---
+ALIAS_PARENT="$TMP_ROOT/alias-parent"
+ln -s "$TMP_ROOT" "$ALIAS_PARENT"
+ALIAS_HOME="$ALIAS_PARENT/remote-home"
+setup_remote_mate cov "$ALIAS_HOME"
+mkdir -p "$ALIAS_HOME/data/ro"
+printf 'leftover\n' > "$ALIAS_HOME/data/ro/file.txt"
+chmod 0400 "$ALIAS_HOME/data/ro/file.txt"
+chmod 0500 "$ALIAS_HOME/data/ro"
+rm -rf -- "${ALIAS_HOME:?}/.fm-secondmate-home" "${ALIAS_HOME:?}/.fm-secondmate-parent" \
+  "${ALIAS_HOME:?}/AGENTS.md" "${ALIAS_HOME:?}/bin" "${ALIAS_HOME:?}/config"
+if ! out=$(PATH="$REMOTE_ROOT/bin:$PATH" FM_HOME="$ALIAS_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
+    FM_PROCEVENT_CLAIM_ROOT="$CLAIMS" \
+    "$REMOTE_ROOT/bin/fm-remote-secondmate-control.sh" retire cov --force 2>&1); then
+  fail "forced retirement did not resume a half-deleted home recorded through a symlinked parent: $out"
+fi
+assert_absent "$REMOTE_HOME" "symlinked-parent resume left remote home behind"
+assert_present "$ALIAS_PARENT" "symlinked-parent resume removed the parent alias"
+rm -f -- "$ALIAS_PARENT"
+pass "half-deleted home recorded through a symlinked parent resumes forced retirement"
+
 # --- Test 4: Safety boundaries - foreign, mismatched, relocated, non-secondmate, symlinked all refuse ---
 # 4a: Foreign unrecorded directory (must refuse and must NOT create state/ inside it).
 FOREIGN="$TMP_ROOT/foreign-dir"

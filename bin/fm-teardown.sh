@@ -3843,7 +3843,10 @@ if [ "$KIND" = secondmate ]; then
   LOCAL_HANDOFF_LOCK="$STATE/.backlog-handoff-$ID.lock"
   fm_lock_acquire_wait "$LOCAL_HANDOFF_LOCK" || exit 1
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
-  case "$STATE/" in "$HOME_PATH/"*) TASK_RECORDS_LOCAL=0 ;; esac
+  _records_state=$(CDPATH='' cd -- "$STATE" 2>/dev/null && pwd -P) || _records_state=$STATE
+  _records_home=$(CDPATH='' cd -- "$HOME_PATH" 2>/dev/null && pwd -P) || _records_home=$HOME_PATH
+  case "$_records_state/" in "$_records_home/"*) TASK_RECORDS_LOCAL=0 ;; esac
+  unset _records_state _records_home
   handoff_wake_retire_stage_recover "$HOME_PATH" || exit 1
   handoff_wake_retire_validate || exit 1
   pending_replies_recovery_validate initial || exit 1
