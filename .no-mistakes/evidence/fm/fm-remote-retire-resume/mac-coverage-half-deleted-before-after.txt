@@ -1,0 +1,74 @@
+######## base commit
+== remote home before (half-deleted, like fm-mac:/Users/dimitrios/fm-home-coverage):
+assets
+CLAUDE.md
+data
+projects
+state
+== parent records before:
+mac-coverage.meta
+mac-coverage.status
+pending-replies
+procevent
+route lines: 1
+== $ bin/fm-teardown.sh mac-coverage 
+REFUSED: remote secondmate mac-coverage still has a pending backlog outbox; deliver it or explicitly discard with --force
+exit=1
+== $ bin/fm-teardown.sh mac-coverage --force
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: remote home is not a seeded secondmate home
+error: remote retirement failed and the reply source could not be re-armed
+exit=1
+== remote home after:
+assets
+CLAUDE.md
+data
+projects
+state
+== parent records after:
+present state/mac-coverage.meta
+present state/pending-replies/40817c4426382e75
+present data/handoff/mac-coverage.outbox.md
+absent  state/procevent/remote-reply-mac-coverage.source
+present state/remote-replies/mac-coverage.cursor
+route lines: 1
+== sibling herdr workspace:
+2ndmate-sibling
+######## target commit
+== remote home before (half-deleted, like fm-mac:/Users/dimitrios/fm-home-coverage):
+assets
+CLAUDE.md
+data
+projects
+state
+== parent records before:
+mac-coverage.meta
+mac-coverage.status
+pending-replies
+procevent
+route lines: 1
+== $ bin/fm-teardown.sh mac-coverage 
+REFUSED: remote secondmate mac-coverage still has a pending backlog outbox; deliver it or explicitly discard with --force
+exit=1
+== $ bin/fm-teardown.sh mac-coverage --force
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+teardown mac-coverage complete (remote fm-mac:/tmp/fm-remote-retire-resume.IoRYag/remote-home)
+exit=0
+== remote home after:
+(absent)
+== parent records after:
+absent  state/mac-coverage.meta
+absent  state/pending-replies/c7a1643edc08ae99
+absent  data/handoff/mac-coverage.outbox.md
+absent  state/procevent/remote-reply-mac-coverage.source
+absent  state/remote-replies/mac-coverage.cursor
+route lines: 0
+== sibling herdr workspace:
+2ndmate-sibling

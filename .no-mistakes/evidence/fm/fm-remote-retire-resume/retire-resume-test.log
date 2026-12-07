@@ -1,0 +1,12 @@
+ok - first-run forced remote retirement makes read-only entries writable inside the home only and completes cleanly
+ok - non-forced retirement keeps refusing a half-deleted remote home (meta-remaining state)
+ok - interrupted forced retirement resumes from remaining parent-route meta and finishes both remote and parent retirement
+ok - half-deleted home without parent-route meta refuses forced and non-forced retirement
+ok - half-deleted home recorded through a symlinked parent resumes forced retirement
+ok - foreign unrecorded directory refuses even with --force and stays untouched
+ok - half-deleted home belonging to a different secondmate id refuses even with --force
+ok - relocated/copied half-deleted home with mismatched meta home= refuses
+ok - non-secondmate records refuse on both parent and remote even with --force
+ok - conflicting home marker and symlinked home both refuse
+ok - already-absent remote home completes parent retirement
+ALL TESTS PASSED
