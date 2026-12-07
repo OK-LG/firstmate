@@ -2982,23 +2982,15 @@ safe_rm_rf_child_worktree() {
   rm -rf -- "$target"
 }
 
-teardown_remote_retire_marker_verified() {  # <abs-home-path> <expected-id>
-  local abs_home_path=$1 expected_id=$2 expected_marker
+teardown_is_forced_remote_secondmate_retire() {
   [ "$FORCE" = --force ] || return 1
   [ "$KIND" = secondmate ] || return 1
-  [ "$TASK_RECORDS_LOCAL" -eq 0 ] || return 1
-  [ -n "${FM_REMOTE_RETIRE_MARKER:-}" ] || return 1
-  [ -n "$expected_id" ] && [ "$expected_id" = "$ID" ] || return 1
-  expected_marker=$(fm_remote_retire_marker_path "$abs_home_path") || return 1
-  [ "$FM_REMOTE_RETIRE_MARKER" = "$expected_marker" ] || return 1
-  [ ! -L "$expected_marker" ] || return 1
+  [ "$TASK_RECORDS_LOCAL" -eq 0 ]
 }
 
 teardown_remote_retire_resume_verified() {  # <abs-home-path> <expected-id>
-  local abs_home_path=$1 expected_id=$2 expected_meta meta_home meta_home_real marker abs_root_real
-  [ "$FORCE" = --force ] || return 1
-  [ "$KIND" = secondmate ] || return 1
-  [ "$TASK_RECORDS_LOCAL" -eq 0 ] || return 1
+  local abs_home_path=$1 expected_id=$2 expected_meta meta_home meta_home_real
+  teardown_is_forced_remote_secondmate_retire || return 1
   [ "${FM_REMOTE_RETIRE_RESUME:-0}" = 1 ] || return 1
   [ -n "$expected_id" ] && [ "$expected_id" = "$ID" ] || return 1
   if [ -e "$abs_home_path/$SUB_HOME_MARKER" ] || [ -L "$abs_home_path/$SUB_HOME_MARKER" ]; then
@@ -3015,12 +3007,7 @@ teardown_remote_retire_resume_verified() {  # <abs-home-path> <expected-id>
   case "$BACKEND" in herdr|rex) ;; *) return 1 ;; esac
   meta_home=$(meta_value "$expected_meta" home)
   meta_home_real=$(CDPATH='' cd -- "$meta_home" 2>/dev/null && pwd -P) || return 1
-  [ "$meta_home_real" = "$abs_home_path" ] || return 1
-  marker=$(fm_remote_retire_marker_path "$abs_home_path") || return 1
-  if [ -e "$marker" ] || [ -L "$marker" ]; then
-    abs_root_real=$(CDPATH='' cd -- "$FM_ROOT" 2>/dev/null && pwd -P) || return 1
-    fm_remote_retire_marker_matches "$marker" "$expected_id" "$abs_home_path" "$abs_root_real" || return 1
-  fi
+  [ "$meta_home_real" = "$abs_home_path" ]
 }
 
 validate_firstmate_home_for_removal() {
@@ -3143,29 +3130,12 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend> [<record-dest>]
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
     return 0
   fi
-  local retire_marker='' abs_root_real=''
-  if teardown_remote_retire_marker_verified "$abs_home_path" "$expected_id"; then
-    abs_root_real=$(CDPATH='' cd -- "$FM_ROOT" 2>/dev/null && pwd -P) || {
-      restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
-      return 1
-    }
-    retire_marker=$(fm_remote_retire_marker_write "$expected_id" "$abs_home_path" "$abs_root_real") || {
-      echo "error: could not record remote retirement-in-progress marker for $expected_id" >&2
-      restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
-      return 1
-    }
+  if teardown_is_forced_remote_secondmate_retire && [ "$expected_id" = "$ID" ]; then
     fm_remote_retire_make_tree_writable "$abs_home_path" || true
   fi
   if safe_rm_rf "$abs_home_path" "$label"; then
-    [ -z "$retire_marker" ] || rm -f -- "$retire_marker"
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
     return 0
-  fi
-  if [ -n "$retire_marker" ] \
-     && [ -f "$abs_home_path/$SUB_HOME_MARKER" ] \
-     && [ -f "$abs_home_path/AGENTS.md" ] \
-     && [ -d "$abs_home_path/bin" ]; then
-    rm -f -- "$retire_marker"
   fi
   restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
   return 1

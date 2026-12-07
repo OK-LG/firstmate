@@ -12,16 +12,13 @@
 #    remains (pre-fix interrupted state), finishing remote deletion and all
 #    parent-side cleanup (meta, pending replies, outbox, route, remote-reply
 #    source, handoff wake state) while preserving sibling Herdr workspaces.
-# 3. Interrupted forced retirement resumes when rm was interrupted after
-#    deleting .fm-secondmate-home, AGENTS.md, bin/, and state/ (leaving only
-#    data/ plus the external retirement-in-progress marker).
-# 4. Non-forced retirement keeps refusing incomplete homes in both states and
-#    preserves both the remote directory and parent records.
-# 5. Foreign, unrecorded, mismatched-id, relocated/copied, non-secondmate,
-#    symlinked, and wrong-root paths all refuse even with --force without
-#    modifying the target directory.
-# 6. An already-absent remote home cleans up a matching lingering marker and
-#    completes parent-side retirement.
+# 3. A half-deleted home whose state/ is also gone has no parent-route meta to
+#    prove ownership, so both forced and non-forced retirement refuse without
+#    fabricating state/ and preserve the remote directory and parent records.
+# 4. Foreign, unrecorded, mismatched-id, relocated/copied, non-secondmate,
+#    and symlinked paths all refuse even with --force without modifying the
+#    target directory.
+# 5. An already-absent remote home completes parent-side retirement.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -30,8 +27,6 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/remote-herdr-fixture.sh"
 # shellcheck source=bin/fm-remote-herdr-identity-lib.sh
 . "$ROOT/bin/fm-remote-herdr-identity-lib.sh"
-# shellcheck source=bin/fm-remote-retire-lib.sh
-. "$ROOT/bin/fm-remote-retire-lib.sh"
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 command -v perl >/dev/null 2>&1 || { echo "skip: perl not found"; exit 0; }
@@ -47,7 +42,6 @@ HERDR_STATE="$TMP_ROOT/remote-herdr.state"
 HERDR_LOG="$TMP_ROOT/remote-herdr.log"
 CLAIMS="$TMP_ROOT/claims"
 RM_MODE_LOG="$TMP_ROOT/rm-mode.log"
-RM_FAIL_ONCE_DIR="$TMP_ROOT/rm-fail-once.flag"
 RM_OBSERVE_DIR="$TMP_ROOT/rm-observe.flag"
 
 mkdir -p "$PARENT/data" "$PARENT/state" "$PARENT/config" "$PARENT/projects" "$REMOTE_ROOT" "$CLAIMS"
@@ -85,12 +79,9 @@ if [ "$HERDR_SESSION" != fm-remote ]; then
   perl -i -pe 's/"name":"fm-remote"/"name":"'"$HERDR_SESSION"'"/g' "$REMOTE_ROOT/bin/herdr"
 fi
 
-# Install a controllable rm wrapper in REMOTE_ROOT/bin (first on remote worker PATH)
-# so we can:
-# - verify read-only entries inside the target home were made user-writable before
-#   rm ran (non-vacuous even when tests run as uid 0);
-# - simulate an interrupted rm that deletes .fm-secondmate-home, AGENTS.md, bin/,
-#   and state/ before failing mid-way while leaving data/ behind.
+# Install an observing rm wrapper in REMOTE_ROOT/bin (first on remote worker PATH)
+# to verify read-only entries inside the target home were made user-writable
+# before rm ran (non-vacuous even when tests run as uid 0).
 REAL_RM=$(command -v rm)
 cat > "$REMOTE_ROOT/bin/rm" <<SH
 #!/usr/bin/env bash
@@ -98,7 +89,6 @@ set -u
 REAL_RM='$REAL_RM'
 OBSERVE_FLAG='$RM_OBSERVE_DIR'
 MODE_LOG='$RM_MODE_LOG'
-FAIL_ONCE_FLAG='$RM_FAIL_ONCE_DIR'
 if [ -f "\$OBSERVE_FLAG" ]; then
   target=\$(cat "\$OBSERVE_FLAG")
   for arg in "\$@"; do
@@ -114,17 +104,6 @@ if [ -f "\$OBSERVE_FLAG" ]; then
           else { printf "%s MISSING\n", \$p; }
         }
       ' "\$ro_dir" "\$ro_nested" "\$ro_file" > "\$MODE_LOG"
-    fi
-  done
-fi
-if [ -f "\$FAIL_ONCE_FLAG" ]; then
-  target=\$(cat "\$FAIL_ONCE_FLAG")
-  for arg in "\$@"; do
-    if [ "\$arg" = "\$target" ]; then
-      "\$REAL_RM" -f -- "\$FAIL_ONCE_FLAG"
-      "\$REAL_RM" -rf -- "\$target/.fm-secondmate-home" "\$target/AGENTS.md" "\$target/bin" "\$target/state"
-      printf 'rm: %s/data/leftover: interrupted\n' "\$target" >&2
-      exit 124
     fi
   done
 fi
@@ -174,7 +153,6 @@ setup_remote_mate() { # <id> <remote-home>
   local id=$1 rhome=$2 create ws tab pane sib_create
   chmod -R u+rwx "$rhome" 2>/dev/null || true
   rm -rf -- "$rhome"
-  rm -f -- "$(fm_remote_retire_marker_path "$rhome" 2>/dev/null || true)"
   reset_remote_herdr_fixture "$HERDR_STATE"
 
   create=$("$REMOTE_ROOT/bin/herdr" workspace create --cwd "$rhome" \
@@ -308,7 +286,6 @@ if ! out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov --force 2>&1); then
 fi
 rm -f "$RM_OBSERVE_DIR"
 assert_absent "$REMOTE_HOME" "first-run forced retirement did not delete remote home with read-only entries"
-assert_absent "$(fm_remote_retire_marker_path "$REMOTE_HOME")" "successful forced retirement left retirement marker behind"
 assert_parent_retired_cleanly cov
 assert_grep "$RO_DIR 0700" "$RM_MODE_LOG" "read-only directory inside discarded home was not made 0700 before rm"
 assert_grep "$RO_DIR/deep 0700" "$RM_MODE_LOG" "nested read-only directory was not made 0700 before rm"
@@ -322,7 +299,7 @@ outside_modes=$(perl -e '
 chmod 0700 "$OUTSIDE_RO" && chmod 0600 "$OUTSIDE_RO/secret.txt"
 pass "first-run forced remote retirement makes read-only entries writable inside the home only and completes cleanly"
 
-# --- Test 2: Pre-fix interrupted state (marker/AGENTS.md/bin/config gone, state/parent-route/<id>.meta remains) ---
+# --- Test 2: Interrupted state (.fm-secondmate-home/AGENTS.md/bin/config gone, state/parent-route/<id>.meta remains) ---
 setup_remote_mate cov "$REMOTE_HOME"
 RO_DIR="$REMOTE_HOME/data/coverage-worklist-899/vps-issuance-check"
 mkdir -p "$RO_DIR/deep"
@@ -332,7 +309,7 @@ chmod 0500 "$RO_DIR/deep"
 chmod 0500 "$RO_DIR"
 # Simulate exact half-deleted mac-coverage state: .fm-secondmate-home,
 # .fm-secondmate-parent, AGENTS.md, bin/, config/ gone; assets, CLAUDE.md,
-# data, state remain; NO prior retirement-in-progress marker exists.
+# data, state remain.
 rm -rf -- "${REMOTE_HOME:?}/.fm-secondmate-home" "${REMOTE_HOME:?}/.fm-secondmate-parent" \
   "${REMOTE_HOME:?}/AGENTS.md" "${REMOTE_HOME:?}/bin" "${REMOTE_HOME:?}/config"
 
@@ -355,51 +332,27 @@ rm -f "$RM_OBSERVE_DIR"
 assert_contains "$out" "teardown cov complete (remote fm-mac:$REMOTE_HOME)" \
   "resumed forced retirement did not report remote completion"
 assert_absent "$REMOTE_HOME" "resumed forced retirement left remote home behind"
-assert_absent "$(fm_remote_retire_marker_path "$REMOTE_HOME")" "resumed forced retirement left marker behind"
 assert_grep "$RO_DIR 0700" "$RM_MODE_LOG" "resumed forced retirement did not make read-only dir writable"
 assert_parent_retired_cleanly cov
 pass "interrupted forced retirement resumes from remaining parent-route meta and finishes both remote and parent retirement"
 
-# --- Test 3: Real interrupted rm deletes state/ too; next forced run resumes from external marker ---
+# --- Test 3: Half-deleted home whose state/ is also gone has no ownership proof and refuses ---
 setup_remote_mate cov "$REMOTE_HOME"
-mkdir -p "$REMOTE_HOME/data/leftover/ro"
-printf 'still here\n' > "$REMOTE_HOME/data/leftover/ro/file.txt"
-chmod 0400 "$REMOTE_HOME/data/leftover/ro/file.txt"
-chmod 0500 "$REMOTE_HOME/data/leftover/ro"
-printf '%s\n' "$REMOTE_HOME" > "$RM_FAIL_ONCE_DIR"
+mkdir -p "$REMOTE_HOME/data/leftover"
+printf 'still here\n' > "$REMOTE_HOME/data/leftover/file.txt"
+rm -rf -- "${REMOTE_HOME:?}/.fm-secondmate-home" "${REMOTE_HOME:?}/AGENTS.md" \
+  "${REMOTE_HOME:?}/bin" "${REMOTE_HOME:?}/state"
+for mode in '' --force; do
+  if out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov $mode 2>&1); then
+    fail "retirement ${mode:-non-forced} succeeded on a half-deleted home without parent-route meta: $out"
+  fi
+  assert_present "$REMOTE_HOME/data/leftover/file.txt" "${mode:-non-forced} refusal removed remaining remote data"
+  assert_absent "$REMOTE_HOME/state" "${mode:-non-forced} refusal fabricated state/ inside half-deleted home"
+  assert_parent_preserved cov
+done
+pass "half-deleted home without parent-route meta refuses forced and non-forced retirement"
 
-if out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov --force 2>&1); then
-  fail "simulated interrupted rm unexpectedly succeeded: $out"
-fi
-MARKER=$(fm_remote_retire_marker_path "$REMOTE_HOME")
-assert_present "$MARKER" "interrupted forced retirement did not preserve its retirement-in-progress marker"
-assert_absent "$REMOTE_HOME/.fm-secondmate-home" "simulated interrupt did not remove .fm-secondmate-home"
-assert_absent "$REMOTE_HOME/state" "simulated interrupt did not remove state/"
-assert_present "$REMOTE_HOME/data/leftover/ro/file.txt" "simulated interrupt did not leave data/ behind"
-assert_parent_preserved cov
-
-# Non-forced must STILL refuse even when the retirement-in-progress marker exists!
-if out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov 2>&1); then
-  fail "non-forced retirement resumed via retirement-in-progress marker: $out"
-fi
-assert_present "$MARKER" "non-forced refusal removed retirement-in-progress marker"
-assert_present "$REMOTE_HOME/data/leftover/ro/file.txt" "non-forced refusal removed remaining remote data"
-assert_absent "$REMOTE_HOME/state" "non-forced refusal fabricated state/ inside half-deleted home"
-assert_parent_preserved cov
-pass "non-forced retirement still refuses even when a retirement-in-progress marker exists"
-
-# Forced re-run resumes from the external marker, removes the read-only leftover, clears marker, retires parent.
-if ! out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov --force 2>&1); then
-  fail "forced retirement failed to resume from retirement-in-progress marker after state/ deletion: $out"
-fi
-assert_contains "$out" "teardown cov complete (remote fm-mac:$REMOTE_HOME)" \
-  "marker-resumed forced retirement did not report remote completion"
-assert_absent "$REMOTE_HOME" "marker-resumed forced retirement left remote home behind"
-assert_absent "$MARKER" "marker-resumed forced retirement left retirement marker behind"
-assert_parent_retired_cleanly cov
-pass "interrupted forced retirement resumes from the retirement-in-progress marker even after state/ is deleted"
-
-# --- Test 4: Safety boundaries - foreign, mismatched, relocated, non-secondmate, symlinked, wrong-root all refuse ---
+# --- Test 4: Safety boundaries - foreign, mismatched, relocated, non-secondmate, symlinked all refuse ---
 # 4a: Foreign unrecorded directory (must refuse and must NOT create state/ inside it).
 FOREIGN="$TMP_ROOT/foreign-dir"
 mkdir -p "$FOREIGN/important"
@@ -418,10 +371,9 @@ assert_absent "$FOREIGN/state" "refused forced retirement fabricated state/ insi
 assert_present "$PARENT/state/cov.meta" "refused foreign retirement removed parent meta"
 pass "foreign unrecorded directory refuses even with --force and stays untouched"
 
-# 4b: Half-deleted home belonging to ANOTHER secondmate (other.meta + marker for other).
+# 4b: Half-deleted home belonging to ANOTHER secondmate (other.meta remains).
 OTHER_HOME="$TMP_ROOT/other-mate-home"
 setup_remote_mate other "$OTHER_HOME"
-other_marker=$(fm_remote_retire_marker_write other "$OTHER_HOME" "$REMOTE_ROOT")
 rm -rf -- "${OTHER_HOME:?}/.fm-secondmate-home" "${OTHER_HOME:?}/AGENTS.md" "${OTHER_HOME:?}/bin"
 cat > "$PARENT/data/secondmates.md" <<EOF
 - cov - remote coverage mate (host: fm-mac; root: $REMOTE_ROOT; home: $OTHER_HOME; scope: coverage; projects: alpha; added 2026-12-01)
@@ -433,8 +385,6 @@ if out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov --force 2>&1); then
   fail "forced retirement deleted another secondmate's half-deleted home: $out"
 fi
 assert_present "$OTHER_HOME/state/parent-route/other.meta" "mismatched-id refusal removed other mate's state"
-assert_present "$other_marker" "mismatched-id refusal removed other mate's marker"
-rm -f -- "$other_marker"
 pass "half-deleted home belonging to a different secondmate id refuses even with --force"
 
 # 4c: Relocated / copied half-deleted home (meta home= points elsewhere).
@@ -468,17 +418,15 @@ fi
 assert_present "$REMOTE_HOME/state/parent-route/cov.meta" "remote kind=ship refusal removed home"
 pass "non-secondmate records refuse on both parent and remote even with --force"
 
-# 4e: Conflicting .fm-secondmate-home refuses even if a marker exists.
+# 4e: Conflicting .fm-secondmate-home refuses.
 CONFLICT_HOME="$TMP_ROOT/conflict-home"
 mkdir -p "$CONFLICT_HOME/data"
 printf 'other\n' > "$CONFLICT_HOME/.fm-secondmate-home"
-conflict_marker=$(fm_remote_retire_marker_write cov "$CONFLICT_HOME" "$REMOTE_ROOT")
 if out=$(FM_HOME="$CONFLICT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
     "$REMOTE_ROOT/bin/fm-remote-secondmate-control.sh" retire cov --force 2>&1); then
   fail "forced retirement bypassed conflicting .fm-secondmate-home: $out"
 fi
 assert_present "$CONFLICT_HOME/.fm-secondmate-home" "conflicting-marker refusal removed directory"
-rm -f -- "$conflict_marker"
 
 # 4f: Symlinked target home refuses.
 SYMLINK_TARGET="$TMP_ROOT/real-dir"
@@ -492,28 +440,15 @@ if out=$(FM_HOME="$SYMLINK_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
 fi
 assert_present "$SYMLINK_TARGET/file.txt" "symlinked-home refusal removed symlink target"
 
-# 4g: Marker with wrong remote_root refuses.
-WRONG_ROOT_HOME="$TMP_ROOT/wrong-root-home"
-mkdir -p "$WRONG_ROOT_HOME/data"
-printf 'keep\n' > "$WRONG_ROOT_HOME/data/keep.txt"
-wrong_root_marker=$(fm_remote_retire_marker_write cov "$WRONG_ROOT_HOME" "$TMP_ROOT/other-code-root")
-if out=$(FM_HOME="$WRONG_ROOT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
-    "$REMOTE_ROOT/bin/fm-remote-secondmate-control.sh" retire cov --force 2>&1); then
-  fail "forced retirement accepted marker belonging to another remote_root: $out"
-fi
-assert_present "$WRONG_ROOT_HOME/data/keep.txt" "wrong-root marker refusal removed home"
-rm -f -- "$wrong_root_marker"
-pass "conflicting home marker, symlinked home, and wrong-root marker all refuse"
+pass "conflicting home marker and symlinked home both refuse"
 
-# --- Test 5: Already-absent remote home cleans up lingering matching marker and retires parent ---
+# --- Test 5: Already-absent remote home completes parent retirement ---
 setup_remote_mate cov "$REMOTE_HOME"
-lingering_marker=$(fm_remote_retire_marker_write cov "$REMOTE_HOME" "$REMOTE_ROOT")
 rm -rf -- "$REMOTE_HOME"
 if ! out=$(remote_env "$ROOT/bin/fm-teardown.sh" cov --force 2>&1); then
-  fail "forced retirement on already-absent remote home with lingering marker failed: $out"
+  fail "forced retirement on already-absent remote home failed: $out"
 fi
-assert_absent "$lingering_marker" "already-absent retirement did not remove matching lingering marker"
 assert_parent_retired_cleanly cov
-pass "already-absent remote home cleans up its matching lingering marker and completes parent retirement"
+pass "already-absent remote home completes parent retirement"
 
 echo "ALL TESTS PASSED"

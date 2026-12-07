@@ -42,11 +42,9 @@
 # stops the remote Herdr service or removes a sibling secondmate's workspace or panes.
 # Under --force only, an interrupted retirement whose earlier home removal
 # already deleted .fm-secondmate-home, AGENTS.md, or bin/ may resume when
-# either the home's own state/parent-route/<id>.meta still proves kind=secondmate
-# for this exact id and canonical home or the external retirement-in-progress
-# marker owned by bin/fm-remote-retire-lib.sh proves that deletion had already
-# started for this exact id, home, and code root. Non-forced retire never
-# resumes an incomplete home.
+# the home's own state/parent-route/<id>.meta still proves kind=secondmate
+# for this exact id and canonical home. Non-forced retire never resumes an
+# incomplete home.
 #
 # Relaunch is not a second lifecycle implementation: it runs the ORDINARY local
 # control plane here, because from this host the mate is a plain local
@@ -79,110 +77,6 @@ die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 validate_id() { case "$1" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $1" ;; esac; }
 
-# shellcheck source=bin/fm-remote-retire-lib.sh
-. "$SCRIPT_DIR/fm-remote-retire-lib.sh"
-
-retire_path_is_ancestor_of() { # <ancestor> <path>
-  [ "$1" != "$2" ] || return 1
-  case "$2" in "$1"/*) return 0 ;; esac
-  return 1
-}
-
-retire_resume_from_marker_only() { # <id>
-  local id=$1 target_real root_real marker name dir abs_dir
-  local reg line reg_home reg_abs child_meta claim_root claim owner has_pe=0
-  [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
-  target_real=$(CDPATH='' cd -- "$TARGET_HOME" 2>/dev/null && pwd -P) || die "remote secondmate home is unavailable or unsafe"
-  root_real=$(CDPATH='' cd -- "$FM_ROOT" 2>/dev/null && pwd -P) || die "remote code root is unavailable or unsafe"
-  case "$target_real" in ''|/) die "unsafe remote secondmate home removal target: $TARGET_HOME" ;; esac
-  if [ "$target_real" = "$root_real" ] \
-     || retire_path_is_ancestor_of "$target_real" "$root_real" \
-     || retire_path_is_ancestor_of "$root_real" "$target_real"; then
-    die "unsafe remote secondmate home removal target overlaps code root: $TARGET_HOME"
-  fi
-  if [ -e "$target_real/.fm-secondmate-home" ] || [ -L "$target_real/.fm-secondmate-home" ]; then
-    [ -f "$target_real/.fm-secondmate-home" ] && [ ! -L "$target_real/.fm-secondmate-home" ] \
-      || die "remote home is not a seeded secondmate home"
-    [ "$(cat "$target_real/.fm-secondmate-home" 2>/dev/null || true)" = "$id" ] \
-      || die "remote home belongs to $(cat "$target_real/.fm-secondmate-home" 2>/dev/null || printf unknown), not $id"
-  fi
-  marker=$(fm_remote_retire_marker_path "$target_real") || die "cannot resolve remote retirement marker path"
-  fm_remote_retire_marker_matches "$marker" "$id" "$target_real" "$root_real" \
-    || die "remote home is not a seeded secondmate home"
-  if [ -d "$target_real/state" ] && [ ! -L "$target_real/state" ]; then
-    for child_meta in "$target_real/state"/*.meta; do
-      [ -e "$child_meta" ] || [ -L "$child_meta" ] || continue
-      die "remote secondmate $id still has child metadata at $child_meta without parent-route endpoint metadata; refusing marker-only removal"
-    done
-  fi
-  for name in data state config projects; do
-    dir="$target_real/$name"
-    [ -e "$dir" ] || [ -L "$dir" ] || continue
-    if [ -L "$dir" ] && [ ! -e "$dir" ]; then
-      die "unsafe remote secondmate $name directory $dir resolves outside the secondmate home"
-    fi
-    if [ -d "$dir" ]; then
-      abs_dir=$(CDPATH='' cd -- "$dir" 2>/dev/null && pwd -P) || abs_dir=
-    else
-      die "unsafe remote secondmate $name path $dir is not a directory"
-    fi
-    if [ -z "$abs_dir" ] || ! retire_path_is_ancestor_of "$target_real" "$abs_dir"; then
-      die "unsafe remote secondmate $name directory $dir resolves outside the secondmate home"
-    fi
-  done
-  reg="$target_real/data/secondmates.md"
-  if [ -e "$reg" ] || [ -L "$reg" ]; then
-    [ -f "$reg" ] && [ ! -L "$reg" ] || die "unsafe secondmate registry in retiring home: $reg"
-    # shellcheck source=bin/fm-secondmate-registry-lib.sh
-    . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
-    secondmate_registry_validate_bindings "$reg" secondmate_registry_path_key \
-      || die "${SECONDMATE_REGISTRY_ERROR:-invalid secondmate registry in retiring home}"
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        "- "*)
-          secondmate_registry_parse_line "$line" || die "malformed secondmate registry entry: $line"
-          reg_home=$SECONDMATE_REGISTRY_HOME
-          reg_abs=$(fm_remote_retire_canonical_target_path "$reg_home" 2>/dev/null || true)
-          [ -n "$reg_abs" ] || continue
-          [ "$reg_abs" = "$target_real" ] && continue
-          if retire_path_is_ancestor_of "$target_real" "$reg_abs"; then
-            die "unsafe remote secondmate home removal target $TARGET_HOME contains registered secondmate home $reg_abs"
-          fi
-          ;;
-      esac
-    done < "$reg"
-  fi
-  for claim in "$target_real/state/procevent"/*.source "$target_real/state/procevent"/*.runner; do
-    if [ -e "$claim" ] || [ -L "$claim" ]; then
-      has_pe=1
-      break
-    fi
-  done
-  if [ "$has_pe" -eq 0 ]; then
-    claim_root=${FM_PROCEVENT_CLAIM_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/firstmate/procevent-claims}
-    for claim in "$claim_root"/*.claim; do
-      [ -f "$claim" ] && [ ! -L "$claim" ] || continue
-      IFS= read -r owner < "$claim" 2>/dev/null || continue
-      if [ "$owner" = "$target_real" ]; then
-        has_pe=1
-        break
-      fi
-    done
-  fi
-  if [ "$has_pe" -eq 1 ]; then
-    FM_HOME="$target_real" FM_ROOT_OVERRIDE="$FM_ROOT" "$SCRIPT_DIR/fm-procevent.sh" sweep-home \
-      || die "process-event cleanup is incomplete for $target_real; preserving home and retirement marker for retry"
-  fi
-  fm_remote_retire_make_tree_writable "$target_real" \
-    || die "could not prepare remote secondmate home $target_real for removal"
-  rm -rf -- "$target_real" \
-    || die "could not finish removing remote secondmate home $target_real"
-  [ ! -e "$target_real" ] && [ ! -L "$target_real" ] \
-    || die "could not finish removing remote secondmate home $target_real"
-  rm -f -- "$marker"
-  printf 'resumed-retired: %s\n' "$id"
-}
-
 # Sourcing fm-wake-lib.sh through the libraries below creates "$FM_HOME/state",
 # so recognize an already-retired home - and any state-absent retire request -
 # before loading them rather than fabricating state/ inside an absent, foreign,
@@ -195,7 +89,6 @@ if [ "${1:-}" = retire ]; then
   esac
   validate_id "$2"
   if [ ! -e "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ]; then
-    fm_remote_retire_marker_remove_if_matches "$2" "$TARGET_HOME" "$FM_ROOT"
     printf 'already-retired: %s\n' "$2"
     exit 0
   fi
@@ -209,14 +102,6 @@ if [ "${1:-}" = retire ]; then
         || die "remote home is not a seeded secondmate home"
       _pre_marker=$(cat "$TARGET_HOME/.fm-secondmate-home" 2>/dev/null || true)
       [ "$_pre_marker" = "$2" ] || die "remote home belongs to $_pre_marker, not $2"
-    fi
-    if [ "${3:-}" = --force ]; then
-      _pre_target_real=$(CDPATH='' cd -- "$TARGET_HOME" 2>/dev/null && pwd -P) || die "remote secondmate home is unavailable or unsafe"
-      _pre_retire_marker=$(fm_remote_retire_marker_path "$_pre_target_real" 2>/dev/null || true)
-      if [ -n "$_pre_retire_marker" ] && { [ -e "$_pre_retire_marker" ] || [ -L "$_pre_retire_marker" ]; }; then
-        retire_resume_from_marker_only "$2"
-        exit $?
-      fi
     fi
     if [ ! -f "$TARGET_HOME/.fm-secondmate-home" ] || [ -L "$TARGET_HOME/.fm-secondmate-home" ]; then
       die "remote home is not a seeded secondmate home"
@@ -693,69 +578,34 @@ retire_require_rex_server_match() {
 }
 
 cmd_retire() {
-  local id=$1 force=${2:-} target_real root_real marker
-  local has_marker=0 has_meta=0 meta_file meta_kind meta_home meta_home_real
-  local teardown_state teardown_data teardown_config
+  local id=$1 force=${2:-} target_real home_marker
+  local meta_file meta_kind meta_home meta_home_real resume=''
   validate_id "$id"
   [ -z "$force" ] || [ "$force" = --force ] || usage
-  if home_is_seeded "$id"; then
-    remote_endpoint_require "$id"
-    retire_require_rex_server_match
-    target_real=$(CDPATH='' cd -- "$TARGET_HOME" 2>/dev/null && pwd -P) \
-      || die "remote secondmate home is unavailable or unsafe"
-    teardown_state="$target_real/state/parent-route"
-    teardown_data="$target_real/data/.parent-route"
-    teardown_config="$target_real/config"
-    FM_HOME="$TARGET_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$TARGET_HOME/state" \
-      FM_CONFIG_OVERRIDE="$TARGET_HOME/config" "$SCRIPT_DIR/fm-guard.sh" || true
-    if [ -n "$force" ]; then
-      marker=$(fm_remote_retire_marker_path "$target_real") \
-        || die "cannot resolve remote retirement marker path"
-      FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
-        FM_STATE_OVERRIDE="$teardown_state" FM_DATA_OVERRIDE="$teardown_data" \
-        FM_CONFIG_OVERRIDE="$teardown_config" FM_TEARDOWN_GUARD_DONE=1 \
-        FM_REMOTE_RETIRE_MARKER="$marker" \
-        "$SCRIPT_DIR/fm-teardown.sh" "$id" --force
-    else
-      FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
-        FM_STATE_OVERRIDE="$teardown_state" FM_DATA_OVERRIDE="$teardown_data" \
-        FM_CONFIG_OVERRIDE="$teardown_config" FM_TEARDOWN_GUARD_DONE=1 \
-        "$SCRIPT_DIR/fm-teardown.sh" "$id"
+  if ! home_is_seeded "$id"; then
+    # Non-forced retirement keeps refusing any incomplete or unseeded home.
+    if [ "$force" != --force ]; then
+      validate_home "$id"
+      exit 1
     fi
-    return $?
+    [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
+    if [ -e "$TARGET_HOME/.fm-secondmate-home" ] || [ -L "$TARGET_HOME/.fm-secondmate-home" ]; then
+      [ -f "$TARGET_HOME/.fm-secondmate-home" ] && [ ! -L "$TARGET_HOME/.fm-secondmate-home" ] \
+        || die "remote home is not a seeded secondmate home"
+      home_marker=$(cat "$TARGET_HOME/.fm-secondmate-home" 2>/dev/null || true)
+      [ "$home_marker" = "$id" ] || die "remote home belongs to $home_marker, not $id"
+    fi
+    meta_file=$(meta_path "$id")
+    if [ -L "$TARGET_HOME/state" ] || [ -L "$CONTROL_STATE" ] || [ -L "$meta_file" ]; then
+      die "remote secondmate $id endpoint metadata path is unsafe"
+    fi
+    [ -f "$meta_file" ] || die "remote home is not a seeded secondmate home"
+    resume=1
   fi
-
-  # Non-forced retirement keeps refusing any incomplete or unseeded home.
-  if [ "$force" != --force ]; then
-    validate_home "$id"
-    exit 1
-  fi
-
-  [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
-  if [ -e "$TARGET_HOME/.fm-secondmate-home" ] || [ -L "$TARGET_HOME/.fm-secondmate-home" ]; then
-    [ -f "$TARGET_HOME/.fm-secondmate-home" ] && [ ! -L "$TARGET_HOME/.fm-secondmate-home" ] \
-      || die "remote home is not a seeded secondmate home"
-    marker=$(cat "$TARGET_HOME/.fm-secondmate-home" 2>/dev/null || true)
-    [ "$marker" = "$id" ] || die "remote home belongs to $marker, not $id"
-  fi
+  remote_endpoint_require "$id"
   target_real=$(CDPATH='' cd -- "$TARGET_HOME" 2>/dev/null && pwd -P) \
     || die "remote secondmate home is unavailable or unsafe"
-  root_real=$(CDPATH='' cd -- "$FM_ROOT" 2>/dev/null && pwd -P) \
-    || die "remote code root is unavailable or unsafe"
-  marker=$(fm_remote_retire_marker_path "$target_real") \
-    || die "cannot resolve remote retirement marker path"
-  if [ -e "$marker" ] || [ -L "$marker" ]; then
-    fm_remote_retire_marker_matches "$marker" "$id" "$target_real" "$root_real" \
-      || die "remote retirement marker does not match $id at $target_real"
-    has_marker=1
-  fi
-  meta_file=$(meta_path "$id")
-  if [ -L "$TARGET_HOME/state" ] || [ -L "$CONTROL_STATE" ] || [ -L "$meta_file" ]; then
-    die "remote secondmate $id endpoint metadata path is unsafe"
-  fi
-  if [ -e "$meta_file" ]; then
-    [ -f "$meta_file" ] || die "remote secondmate $id endpoint metadata path is unsafe"
-    remote_endpoint_require "$id"
+  if [ -n "$resume" ]; then
     meta_kind=$(fm_meta_get "$REMOTE_ENDPOINT_META" kind)
     [ "$meta_kind" = secondmate ] \
       || die "remote secondmate $id endpoint metadata is not kind=secondmate"
@@ -763,26 +613,16 @@ cmd_retire() {
     meta_home_real=$(CDPATH='' cd -- "$meta_home" 2>/dev/null && pwd -P || true)
     [ -n "$meta_home_real" ] && [ "$meta_home_real" = "$target_real" ] \
       || die "remote secondmate $id endpoint metadata home does not match $target_real"
-    has_meta=1
   fi
-  if [ "$has_meta" -eq 0 ] && [ "$has_marker" -eq 0 ]; then
-    die "remote home is not a seeded secondmate home"
-  fi
-  if [ "$has_meta" -eq 1 ]; then
-    retire_require_rex_server_match
-    teardown_state="$target_real/state/parent-route"
-    teardown_data="$target_real/data/.parent-route"
-    teardown_config="$target_real/config"
-    FM_HOME="$TARGET_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$TARGET_HOME/state" \
-      FM_CONFIG_OVERRIDE="$TARGET_HOME/config" "$SCRIPT_DIR/fm-guard.sh" || true
-    FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
-      FM_STATE_OVERRIDE="$teardown_state" FM_DATA_OVERRIDE="$teardown_data" \
-      FM_CONFIG_OVERRIDE="$teardown_config" FM_TEARDOWN_GUARD_DONE=1 \
-      FM_REMOTE_RETIRE_MARKER="$marker" FM_REMOTE_RETIRE_RESUME=1 \
-      "$SCRIPT_DIR/fm-teardown.sh" "$id" --force
-    return $?
-  fi
-  retire_resume_from_marker_only "$id"
+  retire_require_rex_server_match
+  FM_HOME="$TARGET_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$TARGET_HOME/state" \
+    FM_CONFIG_OVERRIDE="$TARGET_HOME/config" "$SCRIPT_DIR/fm-guard.sh" || true
+  FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
+    FM_STATE_OVERRIDE="$target_real/state/parent-route" \
+    FM_DATA_OVERRIDE="$target_real/data/.parent-route" \
+    FM_CONFIG_OVERRIDE="$target_real/config" FM_TEARDOWN_GUARD_DONE=1 \
+    FM_REMOTE_RETIRE_RESUME="${resume:-0}" \
+    "$SCRIPT_DIR/fm-teardown.sh" "$id" ${force:+"$force"}
 }
 
 case "${1:-}" in
