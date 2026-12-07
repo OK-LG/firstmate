@@ -434,6 +434,7 @@ for _teardown_source in \
   fm-env-lib.sh \
   fm-secondmate-registry-lib.sh \
   fm-secondmate-parent-lib.sh \
+  fm-remote-retire-lib.sh \
   fm-pending-reply-lib.sh \
   fm-operational-input.sh \
   fm-marker-lib.sh \
@@ -471,6 +472,8 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 # shellcheck source=bin/fm-secondmate-parent-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
+# shellcheck source=bin/fm-remote-retire-lib.sh
+. "$SCRIPT_DIR/fm-remote-retire-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
 # The bounded remote-ref refresh is shared with the done-claim gate.
@@ -2979,31 +2982,73 @@ safe_rm_rf_child_worktree() {
   rm -rf -- "$target"
 }
 
+teardown_remote_retire_marker_verified() {  # <abs-home-path> <expected-id>
+  local abs_home_path=$1 expected_id=$2 expected_marker
+  [ "$FORCE" = --force ] || return 1
+  [ "$KIND" = secondmate ] || return 1
+  [ "$TASK_RECORDS_LOCAL" -eq 0 ] || return 1
+  [ -n "${FM_REMOTE_RETIRE_MARKER:-}" ] || return 1
+  [ -n "$expected_id" ] && [ "$expected_id" = "$ID" ] || return 1
+  expected_marker=$(fm_remote_retire_marker_path "$abs_home_path") || return 1
+  [ "$FM_REMOTE_RETIRE_MARKER" = "$expected_marker" ] || return 1
+  [ ! -L "$expected_marker" ] || return 1
+}
+
+teardown_remote_retire_resume_verified() {  # <abs-home-path> <expected-id>
+  local abs_home_path=$1 expected_id=$2 expected_meta meta_home meta_home_real marker abs_root_real
+  [ "$FORCE" = --force ] || return 1
+  [ "$KIND" = secondmate ] || return 1
+  [ "$TASK_RECORDS_LOCAL" -eq 0 ] || return 1
+  [ "${FM_REMOTE_RETIRE_RESUME:-0}" = 1 ] || return 1
+  [ -n "$expected_id" ] && [ "$expected_id" = "$ID" ] || return 1
+  if [ -e "$abs_home_path/$SUB_HOME_MARKER" ] || [ -L "$abs_home_path/$SUB_HOME_MARKER" ]; then
+    [ -f "$abs_home_path/$SUB_HOME_MARKER" ] && [ ! -L "$abs_home_path/$SUB_HOME_MARKER" ] || return 1
+    [ "$(cat "$abs_home_path/$SUB_HOME_MARKER" 2>/dev/null || true)" = "$expected_id" ] || return 1
+  fi
+  [ -d "$abs_home_path/state" ] && [ ! -L "$abs_home_path/state" ] || return 1
+  [ -d "$abs_home_path/state/parent-route" ] && [ ! -L "$abs_home_path/state/parent-route" ] || return 1
+  expected_meta="$abs_home_path/state/parent-route/$expected_id.meta"
+  [ -f "$expected_meta" ] && [ ! -L "$expected_meta" ] || return 1
+  [ "$META" -ef "$expected_meta" ] || return 1
+  [ "$(meta_value "$expected_meta" kind)" = secondmate ] || return 1
+  [ "$(meta_value "$expected_meta" endpoint_task_id)" = "$expected_id" ] || return 1
+  case "$BACKEND" in herdr|rex) ;; *) return 1 ;; esac
+  meta_home=$(meta_value "$expected_meta" home)
+  meta_home_real=$(CDPATH='' cd -- "$meta_home" 2>/dev/null && pwd -P) || return 1
+  [ "$meta_home_real" = "$abs_home_path" ] || return 1
+  marker=$(fm_remote_retire_marker_path "$abs_home_path") || return 1
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    abs_root_real=$(CDPATH='' cd -- "$FM_ROOT" 2>/dev/null && pwd -P) || return 1
+    fm_remote_retire_marker_matches "$marker" "$expected_id" "$abs_home_path" "$abs_root_real" || return 1
+  fi
+}
+
 validate_firstmate_home_for_removal() {
   local home=$1 label=$2 expected_id=${3:-} abs_home_path marker_id conflict child_id child_home
   [ -n "$home" ] || return 0
   [ -e "$home" ] || return 0
   abs_home_path=$(validate_removal_target "$home" "$label") || return 1
-  if [ ! -f "$abs_home_path/$SUB_HOME_MARKER" ]; then
-    echo "REFUSED: unsafe $label removal target $home is not a seeded secondmate home" >&2
-    return 1
-  fi
-  if [ -n "$expected_id" ]; then
+  if [ ! -f "$abs_home_path/$SUB_HOME_MARKER" ] || [ -L "$abs_home_path/$SUB_HOME_MARKER" ]; then
+    if ! teardown_remote_retire_resume_verified "$abs_home_path" "$expected_id"; then
+      echo "REFUSED: unsafe $label removal target $home is not a seeded secondmate home" >&2
+      return 1
+    fi
+  elif [ -n "$expected_id" ]; then
     marker_id=$(cat "$abs_home_path/$SUB_HOME_MARKER" 2>/dev/null || true)
     if [ "$marker_id" != "$expected_id" ]; then
       echo "REFUSED: unsafe $label removal target $home is marked for secondmate ${marker_id:-unknown}, expected $expected_id" >&2
       return 1
     fi
-    if [ -e "$SECONDMATE_REG" ] || [ -L "$SECONDMATE_REG" ]; then
-      if ! secondmate_registry_validate_bindings "$SECONDMATE_REG" secondmate_registry_path_key "$expected_id" "$abs_home_path"; then
-        case "$SECONDMATE_REGISTRY_ERROR" in
-          overlapping\ secondmate\ home\ assignment:*)
-            echo "REFUSED: unsafe $label removal target $home contains registered secondmate home; $SECONDMATE_REGISTRY_ERROR" >&2
-            ;;
-          *) echo "REFUSED: $SECONDMATE_REGISTRY_ERROR" >&2 ;;
-        esac
-        return 1
-      fi
+  fi
+  if [ -n "$expected_id" ] && { [ -e "$SECONDMATE_REG" ] || [ -L "$SECONDMATE_REG" ]; }; then
+    if ! secondmate_registry_validate_bindings "$SECONDMATE_REG" secondmate_registry_path_key "$expected_id" "$abs_home_path"; then
+      case "$SECONDMATE_REGISTRY_ERROR" in
+        overlapping\ secondmate\ home\ assignment:*)
+          echo "REFUSED: unsafe $label removal target $home contains registered secondmate home; $SECONDMATE_REGISTRY_ERROR" >&2
+          ;;
+        *) echo "REFUSED: $SECONDMATE_REGISTRY_ERROR" >&2 ;;
+      esac
+      return 1
     fi
   fi
   validate_firstmate_operational_dirs_for_removal "$abs_home_path" "$label" || return 1
@@ -3098,9 +3143,29 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend> [<record-dest>]
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
     return 0
   fi
+  local retire_marker='' abs_root_real=''
+  if teardown_remote_retire_marker_verified "$abs_home_path" "$expected_id"; then
+    abs_root_real=$(CDPATH='' cd -- "$FM_ROOT" 2>/dev/null && pwd -P) || {
+      restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
+      return 1
+    }
+    retire_marker=$(fm_remote_retire_marker_write "$expected_id" "$abs_home_path" "$abs_root_real") || {
+      echo "error: could not record remote retirement-in-progress marker for $expected_id" >&2
+      restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
+      return 1
+    }
+    fm_remote_retire_make_tree_writable "$abs_home_path" || true
+  fi
   if safe_rm_rf "$abs_home_path" "$label"; then
+    [ -z "$retire_marker" ] || rm -f -- "$retire_marker"
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
     return 0
+  fi
+  if [ -n "$retire_marker" ] \
+     && [ -f "$abs_home_path/$SUB_HOME_MARKER" ] \
+     && [ -f "$abs_home_path/AGENTS.md" ] \
+     && [ -d "$abs_home_path/bin" ]; then
+    rm -f -- "$retire_marker"
   fi
   restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
   return 1
@@ -3187,13 +3252,19 @@ restore_firstmate_home_process_events() {
 }
 
 cleanup_firstmate_home_process_events() {
-  local home=$1 label=$2 runner="$1/bin/fm-procevent.sh"
+  local home=$1 label=$2 runner="$1/bin/fm-procevent.sh" runner_root="$1" abs_home=''
   firstmate_home_has_process_events "$home" || return 0
   if [ ! -f "$runner" ] || [ -L "$runner" ] || [ ! -x "$runner" ]; then
-    echo "REFUSED: $label $home has process-event state but no sweep-capable bin/fm-procevent.sh; restore the home script and rerun teardown" >&2
-    return 1
+    abs_home=$(CDPATH='' cd -- "$home" 2>/dev/null && pwd -P || true)
+    if [ -n "$abs_home" ] && teardown_remote_retire_resume_verified "$abs_home" "$ID"; then
+      runner="$SCRIPT_DIR/fm-procevent.sh"
+      runner_root="$FM_ROOT"
+    else
+      echo "REFUSED: $label $home has process-event state but no sweep-capable bin/fm-procevent.sh; restore the home script and rerun teardown" >&2
+      return 1
+    fi
   fi
-  if ! FM_HOME="$home" FM_ROOT_OVERRIDE="$home" "$runner" sweep-home; then
+  if ! FM_HOME="$home" FM_ROOT_OVERRIDE="$runner_root" "$runner" sweep-home; then
     echo "REFUSED: process-event cleanup is incomplete for $label $home; preserving the home, lease, and retirement records for retry" >&2
     return 1
   fi
@@ -3204,13 +3275,19 @@ cleanup_firstmate_home_process_events() {
 }
 
 preflight_firstmate_home_process_events() {
-  local home=$1 label=$2 runner="$1/bin/fm-procevent.sh"
+  local home=$1 label=$2 runner="$1/bin/fm-procevent.sh" runner_root="$1" abs_home=''
   firstmate_home_has_process_events "$home" || return 0
   if [ ! -f "$runner" ] || [ -L "$runner" ] || [ ! -x "$runner" ]; then
-    echo "REFUSED: $label $home has process-event state but no sweep-capable bin/fm-procevent.sh; restore the home script and rerun teardown" >&2
-    return 1
+    abs_home=$(CDPATH='' cd -- "$home" 2>/dev/null && pwd -P || true)
+    if [ -n "$abs_home" ] && teardown_remote_retire_resume_verified "$abs_home" "$ID"; then
+      runner="$SCRIPT_DIR/fm-procevent.sh"
+      runner_root="$FM_ROOT"
+    else
+      echo "REFUSED: $label $home has process-event state but no sweep-capable bin/fm-procevent.sh; restore the home script and rerun teardown" >&2
+      return 1
+    fi
   fi
-  if ! FM_HOME="$home" FM_ROOT_OVERRIDE="$home" "$runner" sweep-home --preflight >/dev/null; then
+  if ! FM_HOME="$home" FM_ROOT_OVERRIDE="$runner_root" "$runner" sweep-home --preflight >/dev/null; then
     echo "REFUSED: process-event cleanup cannot safely proceed for $label $home; preserving the home, lease, and retirement records for retry" >&2
     return 1
   fi
