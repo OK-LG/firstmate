@@ -29,9 +29,8 @@
 # A GitHub merge is refused unless every pre-merge condition holds, each read
 # live at merge time rather than taken from recorded metadata: the pull request
 # is open, not a draft, mergeable, free of conflicts, every unwaived check
-# is green at the exact current head commit, where bin/fm-pr-lib.sh's
-# fm_pr_github_checks_not_green owns what makes a check green and judges each
-# one by its current run, and
+# is green at the exact current head commit, where github_checks_not_green in bin/fm-pr-lib.sh
+# owns what makes a check green and judges each one by its current run, and
 # every unwaived check the forge requires for the base branch has reported at
 # that head. When mergeable is the only failing condition and reads UNKNOWN,
 # meaning GitHub has not finished recomputing it, the caller re-reads and
@@ -681,6 +680,12 @@ merge_control_cleanup() {
 trap merge_control_cleanup EXIT
 MERGE_CONTROL_LOCK="$STATE/.control-$ID.lock"
 fm_lock_acquire_wait "$MERGE_CONTROL_LOCK"
+# This run now holds the task's control lock, so any gate it runs must not take
+# that same lock again: a local-only named-head pin would otherwise deadlock
+# against its own merge. Exported for bin/fm-pr-check.sh, which passes
+# control-locked to fm_dod_accept_ship_done when it sees this marker.
+FM_MERGE_HOLDS_CONTROL_LOCK=1
+export FM_MERGE_HOLDS_CONTROL_LOCK
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -1119,12 +1124,12 @@ FIELDS
   fi
   FM_PR_GITHUB_LIVE_HEAD=$live_head
   [ "$merge_state" != BEHIND ] || FM_PR_GITHUB_BEHIND=true
-  if ! red=$(fm_pr_github_checks_not_green "$json"); then
+  if ! red=$(github_checks_not_green "$json"); then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 1
   fi
   # Reuse current-run supersession when separating settled failures from waits.
-  if ! failed=$(fm_pr_github_checks_not_green "$json" true); then
+  if ! failed=$(github_checks_not_green "$json" true); then
     echo "error: could not read the GitHub pull request checks before merging" >&2
     return 1
   fi

@@ -26,7 +26,7 @@
 # - A ship's latest done:/ready: report (bin/fm-pr-ready-lib.sh owns that
 #   parse) names a PR. Review starts only while that handoff is unacknowledged,
 #   the PR is open and not a draft, no check is still running, and
-#   bin/fm-pr-lib.sh's fm_pr_github_checks_not_green finds nothing red.
+#   bin/fm-pr-lib.sh's github_checks_not_green finds nothing red.
 #   <command> runs under `bash -c` in $FM_HOME with $1 task id, $2 PR URL,
 #   $3 PR number, $4 head commit, bounded by FM_AUTO_REVIEW_TIMEOUT_SECS
 #   (default 900); output goes to state/<task>.auto-review.log. Success
@@ -280,7 +280,7 @@ pr_checks() {
     | select((.__typename == "CheckRun" and .status != "COMPLETED")
       or (.__typename != "CheckRun" and (.state == "PENDING" or .state == "EXPECTED")))] | length') || return 1
   [ "$pending" = 0 ] || { echo pending; return 0; }
-  red=$(fm_pr_github_checks_not_green "$PR_JSON") || return 1
+  red=$(github_checks_not_green "$PR_JSON") || return 1
   if [ -n "$red" ]; then echo red; else echo green; fi
 }
 
