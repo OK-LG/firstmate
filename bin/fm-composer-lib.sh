@@ -2174,18 +2174,73 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
   [ -n "$FM_COMPOSER_SELECTED_KIND" ]
 }
 
-fm_composer_extract_selected_content() {  # <caps> <screen>
-  local caps=$1 screen=$2 styled=0 kv plain row raw content glyph joined='' footer_re prompt_row=-1
+# _fm_composer_select_at_cursor: the cursor-mode selection of
+# fm_composer_classify_screen, as FM_COMPOSER_SELECTED_* for the content
+# extractor: the box, left bar, bare glyph row (or its wrap region), or
+# separator pair that holds the cursor. Fails when the cursor is in none of
+# them or the scan found the screen unsafe, so the caller falls back to the
+# cursorless selection exactly as the verdict does. Run it after a scan that
+# was given the same cursor row.
+_fm_composer_select_at_cursor() {  # <plain-screen> <cursor-row>
+  local plain=$1 cy=$2
+  FM_COMPOSER_SELECTED_KIND=
+  FM_COMPOSER_SELECTED_FIRST=-1
+  FM_COMPOSER_SELECTED_LAST=-1
+  FM_COMPOSER_SELECTED_AMBIG=0
+  [ "$FM_COMPOSER_SCAN_UNSAFE" != 1 ] || return 1
+  if [ "$FM_COMPOSER_SCAN_BOX_TOP" -ge 0 ]; then
+    FM_COMPOSER_SELECTED_KIND=box
+    FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_BOX_TOP + 1))
+    FM_COMPOSER_SELECTED_LAST=$((FM_COMPOSER_SCAN_BOX_BOTTOM - 1))
+    FM_COMPOSER_SELECTED_AMBIG=$FM_COMPOSER_SCAN_BOX_AMBIG
+  elif [ "$FM_COMPOSER_SCAN_LEFTBAR_START" -ge 0 ] \
+       && [ "$cy" -ge "$FM_COMPOSER_SCAN_LEFTBAR_START" ] \
+       && [ "$cy" -le "$FM_COMPOSER_SCAN_LEFTBAR_END" ]; then
+    FM_COMPOSER_SELECTED_KIND=leftbar
+    FM_COMPOSER_SELECTED_FIRST=$FM_COMPOSER_SCAN_LEFTBAR_START
+    FM_COMPOSER_SELECTED_LAST=$FM_COMPOSER_SCAN_LEFTBAR_END
+  elif [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && { [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ] \
+       || { [ "$cy" -gt "$FM_COMPOSER_SCAN_BARE_ROW" ] \
+            && _fm_composer_wrap_region_ok "$plain" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"; }; }; then
+    FM_COMPOSER_SELECTED_KIND=bare
+    FM_COMPOSER_SELECTED_FIRST=$FM_COMPOSER_SCAN_BARE_ROW
+    FM_COMPOSER_SELECTED_LAST=$cy
+  elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
+       && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
+       && [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
+    FM_COMPOSER_SELECTED_KIND=pi
+    FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
+    FM_COMPOSER_SELECTED_LAST=$((FM_COMPOSER_SCAN_PI_CLOSE - 1))
+  fi
+  [ -n "$FM_COMPOSER_SELECTED_KIND" ]
+}
+
+# fm_composer_extract_selected_content: the text the selected composer holds.
+# With a cursor row and a cursor=1 capability, the shape holding the cursor is
+# selected first, as fm_composer_classify_screen selects it for the verdict;
+# without one, or when the cursor is in no shape, the bottom-most shape is.
+fm_composer_extract_selected_content() {  # <caps> <screen> [cursor-row]
+  local caps=$1 screen=$2 cy=${3:-} cursor=0 styled=0 kv plain row raw content glyph joined='' footer_re prompt_row=-1
   local leading_blank=1 placeholder_position=0 prompt_is_shell=0 cwd_start
   footer_re=${FM_COMPOSER_LEFTBAR_FOOTER_RE:-$FM_COMPOSER_LEFTBAR_FOOTER_RE_DEFAULT}
   while IFS= read -r kv; do
-    [ "$kv" = styled=1 ] && styled=1
+    case "$kv" in
+      styled=1) styled=1 ;;
+      cursor=1) cursor=1 ;;
+    esac
   done <<EOF
 $caps
 EOF
+  case "$cy" in ''|*[!0-9]*) cursor=0 ;; esac
   plain=$(printf '%s\n' "$screen" | fm_composer_strip_ansi)
-  _fm_composer_scan_screen "$plain" '' 1
-  _fm_composer_select_cursorless "$plain" "$screen" "$styled" || return 1
+  if [ "$cursor" = 1 ]; then
+    _fm_composer_scan_screen "$plain" "$cy" 1
+    _fm_composer_select_at_cursor "$plain" "$cy" || cursor=0
+  fi
+  if [ "$cursor" = 0 ]; then
+    _fm_composer_scan_screen "$plain" '' 1
+    _fm_composer_select_cursorless "$plain" "$screen" "$styled" || return 1
+  fi
   row=$FM_COMPOSER_SELECTED_FIRST
   cwd_start=-1
   if [ "$FM_COMPOSER_SELECTED_KIND" = leftbar ]; then
@@ -2226,6 +2281,15 @@ EOF
           content=${content#*"$glyph"}
         elif [ "$prompt_row" -lt 0 ]; then
           placeholder_position=1
+        fi
+        ;;
+      pi)
+        # agy's composer row directly below the opening rule leads with its
+        # `>` glyph (`>` alone when idle, `> draft` when typed; Rex sends the
+        # space as a cursor-forward escape, so `>draft`), the same row
+        # _fm_composer_classify_agy_rows reads; the glyph is not content.
+        if [ "$row" -eq "$FM_COMPOSER_SELECTED_FIRST" ]; then
+          content=${content#>}
         fi
         ;;
     esac
@@ -2671,9 +2735,10 @@ _fm_composer_classify_agy_rows() {  # <screen> <styled>
   row=$((open + 1))
   raw=$(_fm_composer_screen_row "$row" "$screen")
   content=$(_fm_composer_row_content "$raw" "$styled")
+  # `>draft`: Rex sends the space after the glyph as a cursor-forward escape.
   case "$content" in
     '>') ;;
-    '> '*)
+    '>'?*)
       printf 'pending'
       return 0
       ;;

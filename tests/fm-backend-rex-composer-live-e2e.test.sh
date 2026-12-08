@@ -108,7 +108,7 @@ check_harness_idle_cursorless() {  # <name> <version> <target>
   fi
 }
 
-for h in claude codex opencode pi grok kimi muse; do
+for h in claude codex opencode pi grok kimi muse agy cortex; do
   if command -v "$h" >/dev/null 2>&1; then
     check_harness_idle_empty "$h" "$h"
   else

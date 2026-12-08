@@ -3383,8 +3383,9 @@ if [ "$HARNESS" = commandcode ] && [ "$BACKEND" != tmux ] && [ "$BACKEND" != her
 fi
 
 # Cortex's titled composer box is proven only with a Cortex pane identity,
-# which tmux and Herdr supply and zellij, cmux, orca, paseo, rex, and t3code do not, so there the
-# composer would never read empty and steering would stall.
+# which tmux, Herdr, and Rex supply and zellij, cmux, orca, paseo, and t3code do not, so there the
+# composer would never read empty and steering would stall. Rex stays refused
+# until Cortex is live-verified there.
 if [ "$HARNESS" = cortex ] && [ "$BACKEND" != tmux ] && [ "$BACKEND" != herdr ]; then
   echo "error: cortex is verified on the tmux and herdr backends only; backend=$BACKEND cannot prove its composer empty. Select backend tmux or herdr." >&2
   exit 1
@@ -5137,10 +5138,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     # Rex reaches here only on a PROVEN-gone block: its never-reused ids
     # answer a structured not-found from the server the record names
     # (fm_control_endpoint_absence_verdict owns that argument). The tab is
-    # re-created in the RECORDED session while that session survives. A Rex
-    # session never survives its server, so when the session itself is gone
-    # the task goes where an ordinary spawn from this seat would put it; that
-    # is the reclaim that recovers a server restart. Both placements open the
+    # re-created in the RECORDED session while that session survives. A
+    # restarted server restores its sessions, so a session is gone only when
+    # it was closed or the server lost its state; then the task goes where an
+    # ordinary spawn from this seat would put it. Both placements open the
     # tab in reclaim mode, so a bare-shell husk an earlier refused reclaim left
     # carrying this task's label is replaced rather than blocking every retry.
     fm_backend_rex_container_ensure || exit 1

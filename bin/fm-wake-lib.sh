@@ -2179,8 +2179,9 @@ fm_treehouse_project_lock_acquire() {  # <lock-path>
   fm_lock_acquire_wait_max "$1" "$wait"
 }
 
-# Resolve pool membership without changing its evidence: Treehouse v2.0.1's
-# status recovery can rewrite corrupt state while omitting symlinked slots.
+# Resolve pool membership without changing its evidence: Treehouse status
+# recovery rewrites corrupt state, and the rewrite loses evidence (v2.0.1
+# omitted symlinked slots; v3.1.8 dropped a slot's lease).
 # fm-treehouse-pool-path.mjs reads the slot's authoritative pool state directly
 # (located as described below) and matches entries by physical checkout
 # identity, so separate clones sharing the configured pool can use one slot.

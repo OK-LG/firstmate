@@ -2708,6 +2708,68 @@ ok - rex e2e: daemon session killed by exact id on stop
 ok - rex e2e: record + .afk cleared on stop
 ```
 
+### Rex 1.0.1 on Linux
+
+Verified on 2026-12-08 on Ubuntu 24.04.4 LTS (Linux 6.8.0 x86_64) with jq 1.7, against the official stable Linux tarball run as each suite's private server (the [`tests/rex-test-safety.sh`](../../tests/rex-test-safety.sh) contract):
+
+```text
+$ curl -sSL https://blob.superlogical.com/download/rex/stable/latest/rex-linux-amd64.tar.gz | sha256sum
+5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac  -
+$ rex version
+rex 1.0.1
+commit: fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
+built: 2026-12-03T16:21:45Z
+api: revision 31 (supports 0 to 31)
+$ PATH=<tarball dir>:$PATH bin/fm-test-run.sh tests/fm-backend-rex-smoke.test.sh tests/fm-backend-rex-eventwait-smoke.test.sh
+ok - real rex: created the test's own session session:<uuid>
+ok - real rex: supervisor target resolves from the launcher block
+ok - real rex: the launcher session resolves from REX_SESSION or the inventory walk, and a REX_SESSION without the block refuses
+ok - real rex: a Rex-hosted launcher gets a focus-safe 200x50 tab in its own session; duplicates are refused
+ok - real rex: line submit, capture, and a derived viewport of exactly size.rows lines; literal and every mapped key send
+ok - real rex: current_path follows a nested shell; agent_state reads dead at a shell, ambiguous under another program
+ok - real rex: OSC 7501 records from the foreground shell drive busy_state
+ok - real rex: kill closes exactly the task tab and the recorded server proves it gone
+ok - real rex: relaunch reclaim opens a tab in the exact session, and a gone session returns 2 creating nothing
+ok - real rex: all state-changing calls stayed within this run's private server
+ok - real rex: passive reads disable autostart and do not start a stopped server
+ok - real rex: after a server restart with its state lost, the recorded session is gone and reclaim creates nothing
+ok - real rex: the push capability gate passes without starting a server
+ok - real rex: a driven blocked edge returns its record, with Rex's kind and message, 503ms after the report was sent
+ok - real rex: the watcher fast path enqueues a stale wake carrying Rex's blocked kind and message
+ok - real rex: an escalated block is not re-delivered and the reader runs its whole budget (2236ms for 2s)
+ok - real rex: an opt-in attention mark is one app=firstmate record on the task's pane, titled with its tab label
+ok - real rex: a Firstmate mark rewritten during a wait never escalates, through the real event reader
+ok - real rex: the pane's own blocked report still escalates beside a mark, and clear removes only Firstmate's record
+ok - real rex: closing a watched block ends the wait 304ms later for an immediate poll
+ok - real rex: a reader that cannot start returns 2 and the watcher falls back to polling
+ok - real rex: all state-changing calls stayed within this run's private server
+```
+
+The idle composer of each installed tool on the same build and host:
+
+```text
+$ PATH=<tarball dir>:$PATH FM_REX_COMPOSER_LIVE=1 bash tests/fm-backend-rex-composer-live-e2e.test.sh
+ok - claude (2.1.339 (Claude Code)): real idle composer classifies empty on rex
+ok - claude (2.1.339 (Claude Code)): the same idle screen read cursorless is not pending (verdict: empty)
+ok - codex (codex-cli 0.169.0): real idle composer classifies empty on rex
+ok - codex (codex-cli 0.169.0): the same idle screen read cursorless is not pending (verdict: empty)
+not ok - opencode (1.19.6): idle composer never classified empty on rex (last verdict: unknown)
+ok - pi (1.8.0): real idle composer classifies empty on rex
+ok - pi (1.8.0): the same idle screen read cursorless is not pending (verdict: empty)
+# harness absent, not verified here: grok
+# harness absent, not verified here: kimi
+# harness absent, not verified here: muse
+ok - agy (1.5.26): real idle composer classifies empty on rex
+ok - agy (1.5.26): the same idle screen read cursorless is not pending (verdict: empty)
+# harness absent, not verified here: cortex
+ok - real rex: all state-changing calls stayed within this run's private server
+```
+
+Antigravity's idle composer is proven through its `agy` process identity; its spawn, steer, interrupt, exit, and relaunch are not yet verified on Rex.
+The OpenCode line comes from a rerun against an isolated OpenCode 1.19.6 (`npm install --prefix <scratch>/oc opencode-ai@1.19.6`, first on `PATH` for that run only; the host's own OpenCode was not changed), the same as above with `PATH=<tarball dir>:<scratch>/oc/node_modules/.bin:$PATH`, also with `FM_REX_COMPOSER_LIVE_POLLS=120`.
+Rex's capture of the OpenCode tab stayed empty for the whole budget, while the same OpenCode 1.19.6 drew its composer in a plain pseudo-terminal, so OpenCode's idle composer is not verified on Rex 1.0.1 and stays open for a decision.
+Cortex Code is not installed on this host, so it stays refused on Rex.
+
 ### Push events
 
 Rechecked on 2026-10-22 on the same Rex build, macOS, and jq.

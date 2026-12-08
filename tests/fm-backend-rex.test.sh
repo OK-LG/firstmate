@@ -444,6 +444,120 @@ write_process() {  # <dir> <block-id> <json>
   printf '%s\n' "$3" >"$1/fake/process/${2#block:}.json"
 }
 
+# composer_case: a fresh task tab whose styled screen is <vt> (rows joined by
+# CRLF, as Rex's `format` read returns them), sized to exactly its rows, whose
+# foreground process is <name>, and whose plain capture (the rendered busy
+# footer read) is the same screen unstyled. Sets CT to the tab's target.
+composer_case() {  # <dir> <vt> <foreground-name>
+  local dir=$1 vt=$2 name=$3 out sid bid u rows
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-alpha /tmp')
+  read -r sid _ bid <<<"$out"
+  CT="${sid#session:}:${bid#block:}"; u=${bid#block:}
+  rows=$(printf '%s\n' "$vt" | wc -l | tr -d '[:space:]')
+  fake_rex "$dir" block call -s "$sid" -b "$bid" resize "{\"columns\":120,\"rows\":$rows}"
+  printf '%s' "${vt//$'\n'/$'\r\n'}" >"$dir/fake/capture/$u.vt"
+  printf '%s\n' "$vt" | sed $'s/\033\\[[0-9;]*m//g' >"$dir/fake/capture/$u.txt"
+  write_process "$dir" "$bid" "{\"foreground\":{\"pid\":$DEAD_PID,\"name\":\"$name\",\"path\":\"/usr/local/bin/$name\",\"argv0\":\"$name\"},\"ancestors\":[{\"pid\":$DEAD_PID,\"name\":\"bash\"}],\"last_exit\":null}"
+}
+
+# Antigravity (agy) draws its composer as a `>` row between two solid rules,
+# with `? for shortcuts` and a dim model cell below. The styling is the real
+# Herdr ANSI capture of an idle agy 1.5.22 worker that tests/fm-composer-lib.test.sh
+# also pins; `>` is a shell glyph, so only an agy identity proves the pair.
+test_composer_identity_proves_an_agy_composer() {
+  local dir rule glyph footer screen typed out
+  rule=$(printf '─%.0s' $(seq 1 60))
+  rule=$'\033[0m\033[38;5;8m'"$rule"$'\033[0m'
+  glyph=$'\033[0m\033[38;5;12m>\033[0m'
+  footer=$'\033[0m\033[38;5;8m? for shortcuts\033[0m                                \033[2mGemini 4 Neon · high\033[0m'
+  screen=$'● Ran 2 commands\n  ⎿  Interrupted · What should Antigravity CLI do instead?\n'"$rule"$'\n'"$glyph"$'\n'"$rule"$'\n'"$footer"
+  typed=$'● Ran 2 commands\n  ⎿  Interrupted · What should Antigravity CLI do instead?\n'"$rule"$'\n'"$glyph hello there"$'\n'"$rule"$'\n'"$footer"
+  for name in agy antigravity; do
+    dir=$(new_case "composer-$name")
+    composer_case "$dir" "$screen" "$name"
+    assert_equals $'agy\tidle' "$(rex_env "$dir" "fm_backend_rex_composer_identity '$CT'")" \
+      "a foreground $name process must identify as agy, idle by its rendered footer"
+    assert_equals empty "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" \
+      "an idle $name composer read cursorless must be empty"
+    printf '4;2' >"$dir/fake/cursor/${CT#*:}"
+    assert_equals empty "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" \
+      "an idle $name composer with the cursor on its glyph row must be empty"
+  done
+  dir=$(new_case composer-agy-typed)
+  composer_case "$dir" "$typed" agy
+  assert_equals pending "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" \
+    "a typed agy draft must be pending"
+  dir=$(new_case composer-agy-shell)
+  composer_case "$dir" "$screen" zsh
+  out=$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")
+  assert_equals unknown "$out" "a \`>\` row between rules under a shell foreground is not a composer"
+  dir=$(new_case composer-agy-working)
+  composer_case "$dir" "${screen/\? for shortcuts/esc to cancel}" agy
+  assert_equals unknown "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" \
+    "a working agy cannot prove an empty composer"
+  pass "fm_backend_composer_state rex: an agy or antigravity foreground proves agy's \`>\` composer; a shell or a working agy does not"
+}
+
+# Cortex Code titles its rounded composer box, a shape that stays ambiguous for
+# every other harness. The process identity is asked for only when that titled
+# box is on screen.
+test_composer_identity_proves_a_cortex_titled_box() {
+  local dir titled out calls
+  titled=$'╭────────────── New Session ──╮\n│ ❯                           │\n╰─────────────────────────────╯\n\n>> bypass safeguards  |  teams: off  |  plan: off'
+  dir=$(new_case composer-cortex)
+  composer_case "$dir" "$titled" cortex
+  assert_equals cortex "$(rex_env "$dir" "fm_backend_rex_composer_identity '$CT'" | cut -f1)" \
+    "a foreground cortex process must identify as cortex"
+  assert_equals empty "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" \
+    "an idle Cortex titled composer box must be empty"
+  printf '5;1' >"$dir/fake/cursor/${CT#*:}"
+  assert_equals empty "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" \
+    "Cortex parks its cursor below the footer, so the cursorless read must decide"
+  dir=$(new_case composer-cortex-other)
+  composer_case "$dir" "$titled" claude
+  out=$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")
+  [ "$out" = unknown ] || [ "$out" = pending-unproven ] \
+    || fail "a titled box under a non-Cortex foreground must stay ambiguous, got '$out'"
+  dir=$(new_case composer-cortex-plain-box)
+  composer_case "$dir" $'  ╭────────────────────────╮\n  │ ❯                      │\n  ╰────────────────────────╯' cortex
+  : >"$dir/fake/log"
+  assert_equals empty "$(rex_env "$dir" "fm_backend_composer_state rex '$CT'")" "an untitled idle box must be empty"
+  calls=$(grep -c ' process$' "$dir/fake/log" || true)
+  assert_equals 0 "$calls" "a screen with no titled box must not ask for the process identity"
+  pass "fm_backend_composer_state rex: a titled box is a composer only under a cortex foreground, and only that screen probes identity"
+}
+
+# The steering doorbell compares composer text with its own line, so it must
+# read the same styled screen as the verdict: a dim placeholder is ghost text,
+# while the same row read plain looks typed.
+test_composer_content_reads_the_styled_viewport() {
+  local dir screen typed out top bottom
+  top=$'some earlier output\n\n╭──────────────────────────────────────╮\n'
+  bottom=$'\n╰──────────────────────────────────────╯\n  ? for shortcuts'
+  screen="$top"$'│ ❯ \033[2mTry "refactor the parser"\033[0m          │'"$bottom"
+  typed="$top"'│ ❯ hello captain                      │'"$bottom"
+  dir=$(new_case composer-content)
+  composer_case "$dir" "$screen" claude
+  printf '4;5' >"$dir/fake/cursor/${CT#*:}"
+  out=$(rex_env "$dir" "fm_backend_composer_content rex '$CT' && printf x") \
+    || fail "the composer content read failed on a readable screen"
+  assert_equals x "$out" "a dim placeholder must read as an empty composer"
+  assert_contains "$(rex_env "$dir" "fm_backend_capture rex '$CT' 20")" 'Try "refactor the parser"' \
+    "the plain capture holds the placeholder text, so only the styled read can drop it"
+  dir=$(new_case composer-content-typed)
+  composer_case "$dir" "$typed" claude
+  printf '4;20' >"$dir/fake/cursor/${CT#*:}"
+  assert_equals 'hello captain' "$(rex_env "$dir" "fm_backend_composer_content rex '$CT'")" \
+    "typed text must be read back"
+  rm -f "$dir/fake/cursor/${CT#*:}"
+  rex_env "$dir" "fm_backend_composer_content rex '$CT'" >/dev/null \
+    && fail "without the cursor the footer row below the box leaves no composer to select"
+  rm -f "$dir/fake/capture/${CT#*:}.vt"
+  rex_env "$dir" "fm_backend_composer_content rex '$CT'" >/dev/null \
+    && fail "an unreadable screen must fail, never read as an empty composer"
+  pass "fm_backend_composer_content rex: reads the styled viewport at the cursor, so a dim placeholder is empty and typed text is kept"
+}
+
 test_agent_state_from_process_view() {
   local dir out sid bid t
   dir=$(new_case agent-state)
@@ -1199,6 +1313,9 @@ test_reclaim_replaces_a_husk_and_refuses_a_live_one
 test_reclaim_fallback_placement_replaces_a_husk
 test_capture_and_derived_viewport
 test_composer_reads_the_cursor_row
+test_composer_identity_proves_an_agy_composer
+test_composer_identity_proves_a_cortex_titled_box
+test_composer_content_reads_the_styled_viewport
 test_agent_state_from_process_view
 test_agent_state_sees_a_harness_below_a_shell_foreground
 test_native_busy_trusts_live_owner_only

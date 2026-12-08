@@ -969,10 +969,14 @@ fm_backend_rex_rendered_busy_state() {  # <target> [harness]
 }
 
 # fm_backend_rex_composer_identity: the identity probe behind the separated
-# (pi, polytoken) composer shape and Command Code's placeholder ceiling.
+# composer shape (pi, polytoken, and Antigravity's `>` row), Cortex Code's
+# titled composer box, and Command Code's placeholder ceiling.
 # Prints "<owner>\t<status>" when the foreground process is one of those
 # owners; status is the trusted native state, else the owner's own rendered
-# busy footer.
+# busy footer. The owner names are the ones the shared classifier
+# (bin/fm-composer-lib.sh) reads, and the process names are the anchored ones
+# bin/fm-agent-process-lib.sh verifies: Antigravity runs as `agy` or
+# `antigravity`, Cortex Code as `cortex`.
 fm_backend_rex_composer_identity() {  # <target>
   local role pid name path argv0 owner='' base native rendered
   fm_backend_rex_process_chain "$1" || return 1
@@ -983,6 +987,8 @@ fm_backend_rex_composer_identity() {  # <target>
         pi|pi-signed|pi-launcher|Pi) owner=pi ;;
         polytoken) owner=polytoken ;;
         command-code) owner=commandcode ;;
+        agy|antigravity) owner=agy ;;
+        cortex) owner=cortex ;;
       esac
       [ -z "$owner" ] || break
     done
@@ -1004,9 +1010,10 @@ EOF
 
 # fm_backend_rex_composer_caps: capability facts for the shared classifier
 # (bin/fm-composer-lib.sh); the cursor is declared only when the read
-# reported one.
+# reported one. cortex=ask: a titled rounded composer box is the one shape a
+# Cortex identity changes, so only that screen pays for the identity probe.
 fm_backend_rex_composer_caps() {  # <rows> [cursor]
-  printf 'styled=1\ncursor=%s\nidentity=1\nrows=%s\n' "${2:-0}" "${1:-0}"
+  printf 'styled=1\ncursor=%s\nidentity=1\ncortex=ask\nrows=%s\n' "${2:-0}" "${1:-0}"
 }
 
 # fm_backend_rex_composer_classify: one shared-classifier verdict for the
@@ -1046,6 +1053,22 @@ fm_backend_rex_composer_state() {  # <target> [expected-label] -> empty|pending|
     verdict=$(fm_backend_rex_composer_classify "$target" "$FM_BACKEND_REX_SCREEN" '')
   fi
   printf '%s' "$verdict"
+}
+
+# fm_backend_rex_composer_content: the text the selected composer holds, for
+# the steering doorbell's own-line checks (bin/fm-task-inbox-lib.sh). It reads
+# the same styled derived viewport, cursor included, and the same capability
+# descriptor as fm_backend_rex_composer_state, so a dim placeholder is ghost
+# text here exactly as it is for the verdict; a plain capture cannot tell it
+# from typed input. The shape holding the cursor is the composer, falling back
+# to the bottom-most shape, as for the verdict. Empty output with success is an
+# empty composer; failure means no composer could be selected.
+fm_backend_rex_composer_content() {  # <target>
+  local caps
+  fm_backend_rex_screen_read "$1" 2>/dev/null || return 1
+  caps=$(fm_backend_rex_composer_caps "$(printf '%s\n' "$FM_BACKEND_REX_SCREEN" | wc -l | tr -d '[:space:]')" \
+    "${FM_BACKEND_REX_CURSOR_Y:+1}")
+  fm_composer_extract_selected_content "$caps" "$FM_BACKEND_REX_SCREEN" "$FM_BACKEND_REX_CURSOR_Y"
 }
 
 # fm_backend_rex_delivery_busy: busy|idle|unknown for the queued-Enter
@@ -1148,11 +1171,11 @@ fm_backend_rex_retire_session() {  # <session-id>
 
 # fm_backend_rex_endpoint_absence_recheck: the control plane's absence proof
 # (bin/fm-control-lib.sh's fm_control_endpoint_absence_verdict owns the
-# argument). Rex ids are never reused and a session never survives its
-# server, so a structured not-found from the server the task was created on
-# proves the block is gone. The proof therefore requires the endpoint this
-# process reaches (starting a stopped personal server) to equal the recorded
-# one. Prints missing|dead|alive|unproven.
+# argument). Rex ids are never reused, and a restarted server restores its
+# sessions and blocks under the same ids, so a structured not-found from the
+# server the task was created on proves the block is gone. The proof
+# therefore requires the endpoint this process reaches (starting a stopped
+# personal server) to equal the recorded one. Prints missing|dead|alive|unproven.
 fm_backend_rex_endpoint_absence_recheck() {  # <target> <recorded-server>
   local target=$1 recorded=${2:-} now state
   [ -n "$recorded" ] || { printf 'unproven'; return 0; }
