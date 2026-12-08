@@ -1,0 +1,5 @@
+slot of project demo: /tmp/fm-xproj.emQoLg/home/.treehouse/demo-e87f3f/1/demo
+BASE 9ae68c09, asked with unrelated project 'other': rc=1
+TARGET 701fe344, asked with unrelated project 'other': /tmp/fm-xproj.emQoLg/home/.treehouse/demo-e87f3f/1/demo
+rc=0
+UPSTREAM ac3e1a56 fm_treehouse_pool_slot, same inputs: rc=1

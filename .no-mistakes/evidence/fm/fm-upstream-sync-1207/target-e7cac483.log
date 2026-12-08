@@ -1,0 +1,21 @@
+treehouse v2.3.0
+## S1 default-pool slot of demo, queried with demo: /tmp/fm-pool-live.Qudcjz/home/.treehouse/demo-74cdff/1/demo
+/tmp/fm-pool-live.Qudcjz/home/.treehouse/demo-74cdff/1/demo
+rc=0
+## S2 same slot, queried with UNRELATED project other (expect rc=1)
+rc=1
+## S3 same, with .fm-slot-owner claim present (expect rc=2)
+rc=2
+## S3b demo with claim still resolves (expect rc=0)
+/tmp/fm-pool-live.Qudcjz/home/.treehouse/demo-74cdff/1/demo
+rc=0
+## S4 per-home pool slot, project outside <home>/projects: /tmp/fm-pool-live.Qudcjz/home/.treehouse/fm-secondmate/6c7c3519ddd8eea69d32bb526fc19734664377df/.treehouse/smproj-4d05ad/1/smproj (expect rc=0 + path)
+/tmp/fm-pool-live.Qudcjz/home/.treehouse/fm-secondmate/6c7c3519ddd8eea69d32bb526fc19734664377df/.treehouse/smproj-4d05ad/1/smproj
+rc=0
+## S5 per-home slot queried with unrelated demo (expect rc=1)
+rc=1
+## S6 ordinary non-pool worktree of demo (expect rc=1)
+rc=1
+## pool state files:
+$T/home/.treehouse/fm-secondmate/6c7c3519ddd8eea69d32bb526fc19734664377df/.treehouse/smproj-4d05ad/treehouse-state.json
+$T/home/.treehouse/demo-74cdff/treehouse-state.json

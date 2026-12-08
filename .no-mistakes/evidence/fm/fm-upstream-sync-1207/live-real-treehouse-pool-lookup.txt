@@ -1,0 +1,18 @@
+secondmate spawn root (what fm-spawn.sh passes to treehouse --root): /tmp/fm-pool-live.IJUAjf/home/.treehouse/fm-secondmate/b24f3c903f3d07c16ffd795f73372b333c4de58a
+real treehouse v2.3.0 leased slot: /tmp/fm-pool-live.IJUAjf/home/.treehouse/fm-secondmate/b24f3c903f3d07c16ffd795f73372b333c4de58a/.treehouse/demo-9ed1f2/1/demo
+--- TARGET 701fe344: fm_treehouse_pool_path (FM_HOME=secondmate)
+rc=0 out=/tmp/fm-pool-live.IJUAjf/home/.treehouse/fm-secondmate/b24f3c903f3d07c16ffd795f73372b333c4de58a/.treehouse/demo-9ed1f2/1/demo
+--- TARGET via symlinked slot path (logical alias)
+rc=0 out=/tmp/fm-pool-live.IJUAjf/home/.treehouse/fm-secondmate/b24f3c903f3d07c16ffd795f73372b333c4de58a/.treehouse/demo-9ed1f2/1/demo
+--- BASE 9ae68c09 resolver, same slot (expect: not found -> rc 2 because a claim exists)
+rc=2 out=
+--- PRE-FIX bc372ca7 resolver (project-path-keyed root), same slot
+rc=2 out=
+--- adversarial TARGET: ordinary linked worktree, no claim -> expect rc 1
+rc=1 out=
+--- adversarial TARGET: root-home default-pool slot -> expect rc 0
+slot=/tmp/fm-pool-live.IJUAjf/home/.treehouse/demo-9ed1f2/1/demo rc=0 out=/tmp/fm-pool-live.IJUAjf/home/.treehouse/demo-9ed1f2/1/demo
+--- adversarial TARGET: claimed slot removed from pool state -> expect rc 2 (uncertain)
+rc=2 out=
+--- adversarial TARGET: claimed slot whose pool is another project's (wrong git common dir) -> expect not 0
+rc=0 out=/tmp/fm-pool-live.IJUAjf/home/.treehouse/demo-9ed1f2/1/demo

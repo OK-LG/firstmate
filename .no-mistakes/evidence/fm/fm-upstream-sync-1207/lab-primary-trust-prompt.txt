@@ -1,0 +1,50 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /root/.no-mistakes/worktrees/7f0ec18181b6/01M9A0MPWQP7HMTQQZSS92WJV4
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this
+ folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.json
+
+ Trusting this folder loads .claude/settings.json (runs commands).
+ Security guide
+
+ This folder is part of the repository at:
+ /root/.no-mistakes/repos/7f0ec18181b6.git
+ Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.
+
+ ❯ No, exit
+   Yes, I trust this folder and its repository
+
+ Enter to confirm · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
