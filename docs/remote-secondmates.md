@@ -709,6 +709,9 @@ Herdr retirement closes only the retiring secondmate's panes or `2ndmate-<id>` w
 Rex retirement follows the [recorded-block and empty-session cleanup contract](rex-backend.md#cleanup-and-the-absence-proof), never stopping the shared server.
 SSH exit 255 preserves both the route and local records because completion is unknown.
 `--force` remains the explicit discard path and requires the same captain authority as local secondmate discard.
+Forced remote retirement makes read-only entries inside the discarded home writable before removal, using [`bin/fm-remote-retire-lib.sh`](../bin/fm-remote-retire-lib.sh), without following symlinks.
+If an earlier forced run was interrupted after home deletion began, `bin/fm-teardown.sh <id> --force` resumes it only while the home's `state/parent-route/<id>.meta` still records `kind=secondmate` for that id and home.
+Non-forced retirement still refuses an incomplete home.
 
 No generic remote delete or write surface exists:
 
