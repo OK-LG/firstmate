@@ -1,0 +1,5 @@
+$ FM_HOME=<lab> REX_SERVER=<private lab socket> bin/fm-spawn.sh lab-cortex-1 <scratch-project> --scout --harness cortex --backend rex
+error: cortex is verified on the tmux and herdr backends only; backend=rex cannot prove its composer empty. Select backend tmux or herdr.
+exit=1
+$ rex ls (private lab server, after the refused spawn)
+[]

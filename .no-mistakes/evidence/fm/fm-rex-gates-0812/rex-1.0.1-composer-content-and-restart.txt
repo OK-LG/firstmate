@@ -1,0 +1,38 @@
+ok - claude (2.1.339 (Claude Code)): real idle composer classifies empty on rex
+# claude cursorless verdict: empty
+# claude idle screen (styled read, plain tail):
+#    ▝▝   ▝▝   ~/firstmate
+#                                                                                                                                                                                       ◐ medium · /effort
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   ❯ Try "edit fm-pr-lib.sh to…"
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#     ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+# claude old plain-capture arm content (rc=0): [Try "edit fm-pr-lib.sh to…"]
+ok - claude: idle composer content on rex is empty (rc=0), matching verdict empty
+ok - claude: typed text reads back as composer content on rex: [fm live typed probe] (verdict: pending)
+ok - agy (1.5.26): real idle composer classifies empty on rex
+# agy cursorless verdict: empty
+# agy idle screen (styled read, plain tail):
+#    ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+#    ┃ esc to dismiss
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   >
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   ? for shortcuts                                                                                                                                                                 Claude Opus 5.5 · medium
+# agy old plain-capture arm content (rc=0): [>]
+not ok - agy: idle content rc=0 content=[>]
+ok - agy: typed text reads back as composer content on rex: [>fm live typed probe] (verdict: unknown)
+ok - codex (codex-cli 0.169.0): real idle composer classifies empty on rex
+# codex cursorless verdict: empty
+# codex idle screen (styled read, plain tail):
+#     >_ OpenAI Codex (v0.169.0)
+#        ~/firstmate
+#   › Ask Codex to do anything
+#     ? for shortcuts
+# codex old plain-capture arm content (rc=0): [Ask Codex to do anything]
+ok - codex: idle composer content on rex is empty (rc=0), matching verdict empty
+not ok - codex: typed text not read back: [1. Review hooks 2.Trustallandcontinue 3.Continuewithouttrusting(hookswon'trun)] (verdict: pending)
+# before: {"label":"fm-test-content-3177792","session_id":"session:01a25637-000d-7bf8-9e83-fe5849e18897"}
+# after : {"label":"fm-test-content-3177792","session_id":"session:01a25637-000d-7bf8-9e83-fe5849e18897"}
+# block presence after restart: present; absence recheck: dead
+ok - real rex 1.0.1: a plain server restart restores the session and its block under the same ids

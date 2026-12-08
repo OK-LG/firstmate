@@ -1,0 +1,33 @@
+# Rex 1.0.1 (sha256 5edbd023…a19ac), target 1bfdefeb, cwd ~/firstmate (trusted)
+# probe: fm_backend_composer_state rex + fm_backend_composer_content rex, idle then after fm_backend_rex_send_literal 'fm live typed probe'
+# server: rex 1.0.1
+# agy (1.5.26) idle verdict after 1s: empty
+# agy idle screen (plain tail):
+#    ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+#    ┃ esc to dismiss
+#   >
+#   ? for shortcuts                                                                                                                                                                 Claude Opus 5.5 · medium
+ok - agy (1.5.26): idle composer content on rex is empty (rc=0), matching verdict empty
+# agy typed screen (plain tail):
+#    ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+#    ┃ esc to dismiss
+#   > fm live typed probe
+#                                                                                                                                                                                   Claude Opus 5.5 · medium
+not ok - agy: typed draft content=[>fm live typed probe] rc=0 verdict=unknown
+# claude (2.1.339 (Claude Code)) idle verdict after 1s: empty
+# claude idle screen (plain tail):
+#                                                                                                                                                                                       ◐ medium · /effort
+#   ❯ Try "edit fm-park.test.sh to…"
+#     ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+ok - claude (2.1.339 (Claude Code)): idle composer content on rex is empty (rc=0), matching verdict empty
+# claude typed screen (plain tail):
+#                                                                                                                                                                                       ◐ medium · /effort
+#   ❯ fm live typed probe
+#     ⏵⏵ auto mode on (shift+tab to cycle)
+ok - claude: typed draft reads back without glyph: [fm live typed probe] (verdict: pending)
+ok - real rex: all state-changing calls stayed within this run's private server
+
+# agy raw styled row of the typed draft (cat -v):
+# agy typed cursor_y=12 raw styled rows with fm live:
+#   13:^[[0m^[[38;5;12m>^[[1C^[[0mfm live typed probe
+# row_content(styled)=[>fm live typed probe]

@@ -1,0 +1,49 @@
+# Rex 1.0.1 (official tarball sha256 5edbd023…a19ac), target c3aaa615, private server per tests/rex-test-safety.sh; probe: /tmp/fm-r3probe/probe.sh (idle, typed draft, cleared, unsubmitted doorbell, partial doorbell)
+# server: rex 1.0.1
+# --- agy (1.5.26)
+ok - agy idle: composer verdict on rex (got [empty])
+ok - agy idle: composer content on rex (got [])
+ok - agy idle: doorbell own-line check (got [empty])
+# agy typed screen tail:
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   > fm live typed probe
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#                                                                                                                                                                                   Claude Opus 5.5 · medium
+# agy typed raw styled rows containing the draft (cat -v):
+#   ^[[0m^[[38;5;12m>^[[1C^[[0mfm live typed probe
+ok - agy typed: content reads draft without glyph (got [fm live typed probe])
+ok - agy typed: verdict (got [pending])
+ok - agy typed foreign draft: doorbell own-line check (got [foreign])
+ok - agy cleared: content empty again (got [])
+# agy doorbell-typed screen tail:
+#    ┃ esc to dismiss
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   > : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'lab-task-1' steering inbox, read and act on each in numeric order, then mv each into its handled/.
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#                                                                                                                                                                                   Claude Opus 5.5 · medium
+ok - agy unsubmitted doorbell: own-line check (got [exact])
+ok - agy partial doorbell: own-line check (got [fragment])
+# --- claude (2.1.339 (Claude Code))
+ok - claude idle: composer verdict on rex (got [empty])
+ok - claude idle: composer content on rex (got [])
+ok - claude idle: doorbell own-line check (got [empty])
+# claude typed screen tail:
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   ❯ fm live typed probe
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#     ⏵⏵ auto mode on (shift+tab to cycle)
+# claude typed raw styled rows containing the draft (cat -v):
+#   M-bM-^]M-/M-BM- fm live typed probe
+ok - claude typed: content reads draft without glyph (got [fm live typed probe])
+ok - claude typed: verdict (got [pending])
+ok - claude typed foreign draft: doorbell own-line check (got [foreign])
+ok - claude cleared: content empty again (got [])
+# claude doorbell-typed screen tail:
+#                                                                                                                                                                             ctrl+y to paste deleted text
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#   ❯ : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'lab-task-1' steering inbox, read and act on each in numeric order, then mv each into its handled/.
+#   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+#     ⏵⏵ auto mode on (shift+tab to cycle)
+ok - claude unsubmitted doorbell: own-line check (got [exact])
+ok - claude partial doorbell: own-line check (got [fragment])
+ok - real rex: all state-changing calls stayed within this run's private server

@@ -1,0 +1,7 @@
+# target c3aaa615; rex 1.0.1 private server on a lab socket; lab home by bin/fm-lab-home.sh; both removed after
+$ FM_HOME=<lab> REX_SERVER=<private lab socket> bin/fm-spawn.sh lab-cortex-1 <scratch-project> --scout --harness cortex --backend rex
+fm-gate-refuse: gate agent lifecycle permitted only against lab home <lab>
+error: cortex is verified on the tmux and herdr backends only; backend=rex cannot prove its composer empty. Select backend tmux or herdr.
+exit=1
+# server sessions before: []
+# server sessions after:  []

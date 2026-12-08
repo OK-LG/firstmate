@@ -1,0 +1,71 @@
+# unmodified guard from the worktree cwd (environment: untrusted folder dialogs, codex update prompt):
+# claude screen tail at failure:
+#    Trusting this folder loads .claude/settings.json (runs commands).
+#    Security guide
+#    This folder is part of the repository at:
+#    /root/.no-mistakes/repos/7f0ec18181b6.git
+#    Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.
+#    ❯ No, exit
+#      Yes, I trust this folder and its repository
+#    Enter to confirm · Esc to cancel
+not ok - claude (2.1.339 (Claude Code)): idle composer never classified empty on rex (last verdict: pending)
+# codex screen tail at failure:
+#     Update available · 0.169.0 → 0.174.0
+#     Release notes: https://github.com/openai/codex/releases/latest
+#   › 1. Update now (runs `npm install -g @openai/codex`)
+#     2. Skip
+#     3. Skip until next version
+#     enter continue · esc skip
+not ok - codex (codex-cli 0.169.0): idle composer never classified empty on rex (last verdict: pending)
+ok - opencode (1.17.6): real idle composer classifies empty on rex
+ok - opencode (1.17.6): the same idle screen read cursorless is not pending (verdict: unknown)
+ok - pi (1.8.0): real idle composer classifies empty on rex
+ok - pi (1.8.0): the same idle screen read cursorless is not pending (verdict: empty)
+# harness absent, not verified here: grok
+# harness absent, not verified here: kimi
+# harness absent, not verified here: muse
+# agy screen tail at failure:
+#   Accessing workspace:
+#   /root/.no-mistakes/worktrees/7f0ec18181b6/01M9APGA9ERV9Y670CV53RGBN4
+#   Do you trust the contents of this project?
+#   Antigravity CLI requires permission to read, edit, and execute files here.
+#   > Yes, I trust this folder
+#     No, exit
+#     ↑/↓ Navigate · enter Confirm
+#                                                                                                                                                                                   Claude Opus 5.5 · medium
+not ok - agy (1.5.26): idle composer never classified empty on rex (last verdict: unknown)
+# harness absent, not verified here: cortex
+ok - real rex: all state-changing calls stayed within this run's private server
+rc=1
+
+# scratch copy of the guard: cwd ~/firstmate, codex -c check_for_update_on_startup=false (diff below)
+30,31c30,31
+< . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+< ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+---
+> . "/root/.no-mistakes/worktrees/7f0ec18181b6/01M9APGA9ERV9Y670CV53RGBN4/tests/lib.sh"
+> ROOT=/root/.no-mistakes/worktrees/7f0ec18181b6/01M9APGA9ERV9Y670CV53RGBN4
+65c65
+<   out=$(fm_backend_rex_cli window new -s "$SID" "fm-test-$name" --focus=false --cwd "$ROOT" --json \
+---
+>   out=$(fm_backend_rex_cli window new -s "$SID" "fm-test-$name" --focus=false --cwd /root/firstmate --json \
+113c113
+<     check_harness_idle_empty "$h" "$h"
+---
+>     if [ "$h" = codex ]; then check_harness_idle_empty "$h" "$h" -c check_for_update_on_startup=false; else check_harness_idle_empty "$h" "$h"; fi
+ok - claude (2.1.339 (Claude Code)): real idle composer classifies empty on rex
+ok - claude (2.1.339 (Claude Code)): the same idle screen read cursorless is not pending (verdict: empty)
+ok - codex (codex-cli 0.169.0): real idle composer classifies empty on rex
+ok - codex (codex-cli 0.169.0): the same idle screen read cursorless is not pending (verdict: empty)
+ok - opencode (1.17.6): real idle composer classifies empty on rex
+ok - opencode (1.17.6): the same idle screen read cursorless is not pending (verdict: unknown)
+ok - pi (1.8.0): real idle composer classifies empty on rex
+ok - pi (1.8.0): the same idle screen read cursorless is not pending (verdict: empty)
+# harness absent, not verified here: grok
+# harness absent, not verified here: kimi
+# harness absent, not verified here: muse
+ok - agy (1.5.26): real idle composer classifies empty on rex
+ok - agy (1.5.26): the same idle screen read cursorless is not pending (verdict: empty)
+# harness absent, not verified here: cortex
+ok - real rex: all state-changing calls stayed within this run's private server
+rc=0

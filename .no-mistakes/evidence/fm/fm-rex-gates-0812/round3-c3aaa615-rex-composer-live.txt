@@ -1,0 +1,34 @@
+# target c3aaa615, rex 1.0.1, system opencode 1.17.6
+$ FM_REX_COMPOSER_LIVE=1 bash tests/fm-backend-rex-composer-live-e2e.test.sh
+# claude screen tail at failure:
+#    Trusting this folder loads .claude/settings.json (runs commands).
+#    Security guide
+#    This folder is part of the repository at:
+#    /root/.no-mistakes/repos/7f0ec18181b6.git
+#    Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.
+#    ❯ No, exit
+#      Yes, I trust this folder and its repository
+#    Enter to confirm · Esc to cancel
+not ok - claude (2.1.339 (Claude Code)): idle composer never classified empty on rex (last verdict: pending)
+ok - codex (codex-cli 0.169.0): real idle composer classifies empty on rex
+ok - codex (codex-cli 0.169.0): the same idle screen read cursorless is not pending (verdict: empty)
+ok - opencode (1.17.6): real idle composer classifies empty on rex
+ok - opencode (1.17.6): the same idle screen read cursorless is not pending (verdict: unknown)
+ok - pi (1.8.0): real idle composer classifies empty on rex
+ok - pi (1.8.0): the same idle screen read cursorless is not pending (verdict: empty)
+# harness absent, not verified here: grok
+# harness absent, not verified here: kimi
+# harness absent, not verified here: muse
+# agy screen tail at failure:
+#   Accessing workspace:
+#   /root/.no-mistakes/worktrees/7f0ec18181b6/01M9APGA9ERV9Y670CV53RGBN4
+#   Do you trust the contents of this project?
+#   Antigravity CLI requires permission to read, edit, and execute files here.
+#   > Yes, I trust this folder
+#     No, exit
+#     ↑/↓ Navigate · enter Confirm
+#                                                                                                                                                                                   Claude Opus 5.5 · medium
+not ok - agy (1.5.26): idle composer never classified empty on rex (last verdict: unknown)
+# harness absent, not verified here: cortex
+ok - real rex: all state-changing calls stayed within this run's private server
+exit=1
