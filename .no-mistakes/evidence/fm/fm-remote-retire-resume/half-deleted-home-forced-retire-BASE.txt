@@ -1,0 +1,30 @@
+$ bin/fm-teardown.sh cov   (half-deleted home)
+REFUSED: remote secondmate cov still has a pending backlog outbox; deliver it or explicitly discard with --force
+ok - non-forced retirement keeps refusing a half-deleted remote home (meta-remaining state)
+$ bin/fm-teardown.sh cov --force   (half-deleted home)
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: remote home is not a seeded secondmate home
+error: remote retirement failed and the reply source could not be re-armed
+exit=1
+remaining remote home:
+total 28
+drwxr-xr-x 6 root root 4096 Dec  7 23:51 .
+drwx------ 8 root root 4096 Dec  7 23:51 ..
+drwxr-xr-x 2 root root 4096 Dec  7 23:51 assets
+-rw-r--r-- 1 root root   15 Dec  7 23:51 CLAUDE.md
+drwxr-xr-x 4 root root 4096 Dec  7 23:51 data
+drwxr-xr-x 2 root root 4096 Dec  7 23:51 projects
+drwxr-xr-x 3 root root 4096 Dec  7 23:51 state
+parent meta:
+/tmp/fm-remote-retire-resume.DHTFcx/parent/state/cov.meta
+route:
+- cov - remote coverage mate (host: fm-mac; root: /tmp/fm-remote-retire-resume.DHTFcx/remote-root; home: /tmp/fm-remote-retire-resume.DHTFcx/remote-home; scope: coverage; projects: alpha; added 2026-12-01)
+not ok - forced remote retirement did not resume from pre-fix half-deleted home: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: remote home is not a seeded secondmate home
+error: remote retirement failed and the reply source could not be re-armed

@@ -10,3 +10,7 @@ ok - non-secondmate records refuse on both parent and remote even with --force
 ok - conflicting home marker and symlinked home both refuse
 ok - already-absent remote home completes parent retirement
 ALL TESTS PASSED
+
+real	1m11.317s
+user	0m14.674s
+sys	0m39.494s

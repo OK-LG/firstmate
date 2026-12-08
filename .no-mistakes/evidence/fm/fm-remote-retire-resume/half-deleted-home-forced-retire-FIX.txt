@@ -1,0 +1,21 @@
+$ bin/fm-teardown.sh cov   (half-deleted home)
+REFUSED: remote secondmate cov still has a pending backlog outbox; deliver it or explicitly discard with --force
+ok - non-forced retirement keeps refusing a half-deleted remote home (meta-remaining state)
+$ bin/fm-teardown.sh cov --force   (half-deleted home)
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+teardown cov complete (remote fm-mac:/tmp/fm-remote-retire-resume.C3dFJ5/remote-home)
+exit=0
+remaining remote home:
+ls: cannot access '/tmp/fm-remote-retire-resume.C3dFJ5/remote-home': No such file or directory
+parent meta:
+ls: cannot access '/tmp/fm-remote-retire-resume.C3dFJ5/parent/state/cov.meta': No such file or directory
+route:
+not ok - forced remote retirement did not resume from pre-fix half-deleted home: error: teardown refused: task record is not a regular file at /tmp/fm-remote-retire-resume.C3dFJ5/parent/state/cov.meta
+
+Note: the trailing "not ok" in the FIX transcript comes from the transcript driver, which ran the forced teardown a second time after the first run had already succeeded and removed the parent record. The unmodified test passes (retire-resume-test.log).
