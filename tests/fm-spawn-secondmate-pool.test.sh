@@ -64,11 +64,15 @@ case "${1:-}" in
         printf '%s\n' "$text" >> "$FM_FAKE_TREEHOUSE_LOG"
         root=${text#"treehouse --root '"}
         root=${root%"' get"}
-        pool="$root/.treehouse/project-pool"
+        # Name the pool and record the slot the way Treehouse does: the
+        # repository basename plus a hash of its origin URL, and a state entry.
+        top=$(git -C "$FM_FAKE_PANE_PATH" rev-parse --show-toplevel) || exit 1
+        identity=$(git -C "$top" remote get-url origin 2>/dev/null) || identity=$top
+        pool="$root/.treehouse/$(basename "$top")-$(printf '%s' "$identity" | sha256sum | cut -c1-6)"
         slot="$pool/1/project"
         mkdir -p "$pool"
-        printf '{"worktrees":[]}\n' > "$pool/treehouse-state.json"
         git -C "$FM_FAKE_PANE_PATH" worktree add --quiet --detach "$slot" >/dev/null 2>&1 || exit 1
+        printf '{"worktrees":[{"name":"1","path":"%s"}]}\n' "$slot" > "$pool/treehouse-state.json"
         printf '%s\n' "$slot" > "$FM_FAKE_PANE_FILE"
         ;;
     esac
