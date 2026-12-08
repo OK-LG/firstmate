@@ -69,6 +69,10 @@ try {
   const statePath = [path.resolve(worktree), real]
     .map(slot => path.join(path.dirname(path.dirname(slot)), "treehouse-state.json"))
     .find(file => stat(file)) ?? configured;
+  // A pool found from the slot's own location says nothing about the project,
+  // so that slot must share the project's Git common directory.
+  const common = dir => fs.realpathSync(git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+  if (statePath !== configured && common(project) !== common(real)) process.exit(claim ? 2 : 1);
   const stateStat = stat(statePath);
   const matches = [];
   if (stateStat) {

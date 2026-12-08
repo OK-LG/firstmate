@@ -309,8 +309,44 @@ test_local_secondmate_slot_outside_projects_resolves_in_its_pool() {
   pass "a local secondmate slot resolves in its own pool when the project is outside projects/"
 }
 
+test_slot_is_not_a_pool_slot_of_an_unrelated_project() {
+  local case_dir mate user project other root top identity pool slot out status
+  case_dir="$TMP_ROOT/unrelated-project"
+  make_main_home "$case_dir"
+  make_mate_home "$case_dir" local
+  mate="$case_dir/mate-home"
+  user="$case_dir/user-home"
+  mkdir -p "$user"
+  project="$case_dir/elsewhere/project"
+  git clone --quiet "file://$case_dir/origin.git" "$project"
+  other="$case_dir/elsewhere/other"
+  git init --quiet "$other"
+  git -C "$other" -c user.name=t -c user.email=t@example.invalid commit --quiet --allow-empty -m init
+  root=$(HOME="$user" spawn_root_for "$mate")
+  [ -n "$root" ] || fail "a local secondmate spawn root was empty"
+  top=$(git -C "$project" rev-parse --show-toplevel)
+  identity=$(git -C "$top" remote get-url origin)
+  pool="$root/.treehouse/$(basename "$top")-$(printf '%s' "$identity" | sha256sum | cut -c1-6)"
+  slot="$pool/1/project"
+  mkdir -p "$pool"
+  git -C "$project" worktree add --quiet --detach "$slot"
+  printf '{"worktrees":[{"name":"1","path":"%s"}]}\n' "$slot" > "$pool/treehouse-state.json"
+  status=0
+  out=$(HOME="$user" FM_HOME="$mate" /bin/bash -c '. "$1" && fm_treehouse_pool_path "$2" "$3"' \
+    _ "$ROOT/bin/fm-wake-lib.sh" "$other" "$slot") || status=$?
+  expect_code 1 "$status" "another project's slot was reported as a pool slot of an unrelated project"
+  [ -z "$out" ] || fail "an unrelated project's lookup printed a slot path: $out"
+  printf 'task=mate-task\nhome=%s\n' "$mate" > "$pool/1/.fm-slot-owner"
+  status=0
+  HOME="$user" FM_HOME="$mate" /bin/bash -c '. "$1" && fm_treehouse_pool_path "$2" "$3"' \
+    _ "$ROOT/bin/fm-wake-lib.sh" "$other" "$slot" >/dev/null || status=$?
+  expect_code 2 "$status" "a claimed slot of another project was not reported as uncertain"
+  pass "a pool slot is not attributed to an unrelated project"
+}
+
 test_local_secondmate_pool_root_is_outside_the_home
 test_local_secondmate_slot_outside_projects_resolves_in_its_pool
+test_slot_is_not_a_pool_slot_of_an_unrelated_project
 test_relative_treehouse_root_is_ignored
 test_treehouse_root_under_the_home_is_refused
 test_local_secondmate_spawns_from_its_own_clone_pool
