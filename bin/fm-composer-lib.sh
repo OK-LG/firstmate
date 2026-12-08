@@ -2283,6 +2283,17 @@ EOF
           placeholder_position=1
         fi
         ;;
+      pi)
+        # agy's composer row directly below the opening rule leads with its
+        # `>` glyph (`>` alone when idle, `> draft` when typed), the same row
+        # _fm_composer_classify_agy_rows reads; the glyph is not content.
+        if [ "$row" -eq "$FM_COMPOSER_SELECTED_FIRST" ]; then
+          case "$content" in
+            '>') content= ;;
+            '> '*) content=${content#>} ;;
+          esac
+        fi
+        ;;
     esac
     fm_composer_normalize_spaces_var content
     fm_composer_normalize_trim_var content
