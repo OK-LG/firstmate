@@ -477,10 +477,11 @@ fm_control_absence_recheck_applies() {  # <backend> <raw-state>
 #     passes `--session <session>`, so the recheck starts and reads the session
 #     the RECORD names, through that session's own socket. The answer is about
 #     the task's endpoint and nothing else.
-#   rex CAN prove it. Rex never reuses an id, a session never survives its
-#     server, and a missing target is a structured not-found (exit 3) distinct
-#     from an unreachable server (exit 4). So a not-found from the server the
-#     task was CREATED on proves the block gone. The record names that server
+#   rex CAN prove it. Rex never reuses an id, a restarted server restores
+#     its sessions and blocks under the same ids, and a missing target is a
+#     structured not-found (exit 3) distinct from an unreachable server
+#     (exit 4). So a not-found from the server the task was CREATED on
+#     proves the block gone. The record names that server
 #     (rex_server, from the task's [meta]); the recheck refuses unless the
 #     server this process reaches - starting a stopped personal server, which
 #     then answers with authority - is that one.

@@ -1732,11 +1732,12 @@ fm_backend_composer_state() {  # <backend> <target> [expected-label] -> empty|pe
 # fm_backend_composer_content: the text the composer of <target> holds, read
 # through the same capture AND the same capability descriptor its composer
 # classifier uses wherever the adapter has them (herdr's full visible viewport,
-# tmux's styled visible pane, zellij's styled screen dump), so a caller
-# comparing composer text never reads a different screen than the verdict did -
-# on a styled capture a harness's dim ghost hint is ghost text, while the same
-# rows read plain are indistinguishable from typed input. The remaining
-# backends (cmux, orca) declare styled=0 over a bounded plain capture, which is
+# tmux's styled visible pane, zellij's styled screen dump, rex's styled derived
+# viewport with its cursor), so a caller comparing composer text never reads a
+# different screen than the verdict did - on a styled capture a harness's dim
+# ghost hint is ghost text, while the same rows read plain are
+# indistinguishable from typed input. The remaining backends (cmux, orca,
+# paseo, tern, hc) declare styled=0 over a bounded plain capture, which is
 # exactly what the default arm reads. Empty output with success is an empty
 # composer; failure means no composer could be selected.
 fm_backend_composer_content() {  # <backend> <target> [expected-label]
@@ -1749,6 +1750,7 @@ fm_backend_composer_content() {  # <backend> <target> [expected-label]
       fm_composer_extract_selected_content "$(fm_tmux_composer_caps)" "$cap"
       ;;
     zellij) fm_backend_zellij_composer_content "$target" "$label" ;;
+    rex) fm_backend_rex_composer_content "$target" ;;
     *)
       cap=$(fm_backend_capture "$backend" "$target" "$FM_COMPOSER_CAPTURE_LINES" "$label" 2>/dev/null) || return 1
       fm_composer_extract_selected_content styled=0 "$cap"

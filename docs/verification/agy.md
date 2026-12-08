@@ -182,6 +182,7 @@ With background tasks running, agy instead draws a task panel in a second rule p
 `>` is a shell glyph, so the row alone never proves a composer; the shared classifier treats the pair as the separated shape and accepts it only with an `agy` identity, which Herdr's native `agent get` supplies.
 An idle or done agy over a lone `>` reads `empty`, text after the glyph or on a wrapped row reads `pending`, and every other identity, a working or blocked agy over a lone `>`, and a pair whose first row is not the glyph row stay `unknown`.
 The tmux identity probe answers only for pi and polytoken, so on tmux the agy composer stays `unknown` and steering relies on the delivery footer.
+Rex's identity probe names an `agy` or `antigravity` foreground process `agy`, and an idle `agy 1.5.26` composer read `empty` on Rex 1.0.1 ([Rex 1.0.1 on Linux](runtime-backends.md#rex-101-on-linux)).
 `tests/fm-composer-lib.test.sh` (`test_matrix_agy_separated_glyph_row`, `test_matrix_agy_task_panel_below_composer`) pins these verdicts on the captured shapes.
 Steering confirms delivery independently of the composer: the Herdr submit core leads with the native `idle`-to-`working` transition, which agy performs, and the delivery footer regex covers the tmux path.
 agy renders the busy footer late for that confirm loop - about 1.5 s after Enter for a short steer and 4-5 s for a realistic longer brief, measured live on `agy 1.2.1` (2026-09-12) against the shared budget's 3 x 0.4 s - so `bin/fm-send.sh` gives agy typed targets a longer default submit-confirm budget (20 retries, about 8 s at the default cadence); an explicit `FM_SEND_RETRIES` still wins and every other harness keeps the shared 3-retry default.
@@ -230,6 +231,7 @@ On macOS with agy 1.5.20, running the guard with that option printed `ok - agy 1
 The unauthenticated failure mode was never observed; this host's agy runs signed in, so any auth prompt is a fail-loud credential blocker, not a handled dialog.
 No slash-skill invocation form was verified, so skill invocation stays natural language.
 `--continue` and `--conversation` resume were never exercised; recovery uses deterministic relaunch from the brief on disk.
+On Rex only the idle composer is verified; spawn, steer, interrupt, exit, and relaunch were never run there.
 
 ## Refreshing this record
 
