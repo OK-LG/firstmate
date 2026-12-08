@@ -2285,13 +2285,11 @@ EOF
         ;;
       pi)
         # agy's composer row directly below the opening rule leads with its
-        # `>` glyph (`>` alone when idle, `> draft` when typed), the same row
+        # `>` glyph (`>` alone when idle, `> draft` when typed; Rex sends the
+        # space as a cursor-forward escape, so `>draft`), the same row
         # _fm_composer_classify_agy_rows reads; the glyph is not content.
         if [ "$row" -eq "$FM_COMPOSER_SELECTED_FIRST" ]; then
-          case "$content" in
-            '>') content= ;;
-            '> '*) content=${content#>} ;;
-          esac
+          content=${content#>}
         fi
         ;;
     esac
@@ -2737,9 +2735,10 @@ _fm_composer_classify_agy_rows() {  # <screen> <styled>
   row=$((open + 1))
   raw=$(_fm_composer_screen_row "$row" "$screen")
   content=$(_fm_composer_row_content "$raw" "$styled")
+  # `>draft`: Rex sends the space after the glyph as a cursor-forward escape.
   case "$content" in
     '>') ;;
-    '> '*)
+    '>'?*)
       printf 'pending'
       return 0
       ;;

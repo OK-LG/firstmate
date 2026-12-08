@@ -953,6 +953,13 @@ test_matrix_agy_separated_glyph_row() {
   out=$(fm_composer_extract_selected_content "$caps_cursor" "$wrapped" 4)
   assert_equals "please run the suite and then continue with the docs" "$out" \
     "wrapped agy content must drop the \`>\` glyph"
+  # Rex renders the space after the glyph as a cursor-forward escape (ESC[1C),
+  # which the styled read drops, so the row arrives as `>draft` (live, Rex 1.0.1).
+  local rex_typed
+  rex_typed="$transcript"$'\n'"$rule"$'\n'"${ESC}[0m${ESC}[38;5;12m>${ESC}[1C${ESC}[0mhello there"$'\n'"$rule"$'\n'"$footer"
+  out=$(fm_composer_extract_selected_content "$caps_cursor" "$rex_typed" 4)
+  assert_equals "hello there" "$out" "typed agy content on rex must drop the \`>\` glyph"
+  assert_screen "typed agy draft on rex" pending "$CAPS_STYLED" "$rex_typed" '' "$agy_idle"
   pass "matrix: agy's \`>\` row between rules reads empty or pending only with an agy identity"
 }
 
