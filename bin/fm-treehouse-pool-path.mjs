@@ -40,16 +40,13 @@ function config(file) {
   return result;
 }
 
-function resolvePool(project, rootOverride) {
+function resolvePool(project) {
   const top = git(project, "rev-parse", "--show-toplevel");
   const local = config(path.join(top, "treehouse.toml"));
   const global = config(path.join(os.homedir(), ".config", "treehouse", "config.toml"));
   const root = (local ?? global)?.root ?? "";
   let poolRoot = path.join(os.homedir(), ".treehouse");
-  if (rootOverride) {
-    // A per-home spawn root (`treehouse --root <dir>`) overrides config.
-    poolRoot = path.resolve(top, rootOverride, ".treehouse");
-  } else if (root) {
+  if (root) {
     const expanded = root.replace(/\$(?:\{([^}]*)\}|([*#$@!?0-9-])|([A-Za-z_][A-Za-z0-9_]*)|(\{))/g,
       (_, braced, special, name, invalid) => invalid ? "" : (process.env[braced ?? special ?? name] ?? ""));
     poolRoot = path.resolve(top, expanded, ".treehouse");
@@ -62,13 +59,16 @@ function resolvePool(project, rootOverride) {
 }
 
 try {
-  const [project, worktree, rootOverride] = process.argv.slice(2);
+  const [project, worktree] = process.argv.slice(2);
   if (!worktree || !stat(worktree)) process.exit(1);
   const real = fs.realpathSync(worktree);
   const claim = stat(path.join(path.dirname(real), ".fm-slot-owner"));
   if (!stat(path.join(real, ".git"))) process.exit(claim ? 2 : 1);
   git(real, "rev-parse", "--git-dir");
-  const statePath = path.join(resolvePool(project, rootOverride), "treehouse-state.json");
+  const configured = path.join(resolvePool(project), "treehouse-state.json");
+  const statePath = [path.resolve(worktree), real]
+    .map(slot => path.join(path.dirname(path.dirname(slot)), "treehouse-state.json"))
+    .find(file => stat(file)) ?? configured;
   const stateStat = stat(statePath);
   const matches = [];
   if (stateStat) {

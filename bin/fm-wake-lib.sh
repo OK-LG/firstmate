@@ -2189,17 +2189,14 @@ fm_treehouse_project_lock_acquire() {  # <lock-path>
 # mutation. Invalid config/state, ambiguous matches, or an omitted entry with a
 # slot-owner claim are uncertainty, never permission to skip ownership checks.
 # Lookup uses Node and the vendored TOML parser, not jq or Treehouse status.
-# A project cloned at <home>/projects/<name> is read from the pool root that
-# home's spawns pass to Treehouse (fm_treehouse_spawn_root), so a local
-# secondmate's own pool is found; an unresolvable root is uncertainty.
+# The pool is taken from the slot's own location (<pool>/<slot>/<repo>, by the
+# given path first and then its physical path) when that directory holds pool
+# state, so a slot leased under any Treehouse root, such as a local
+# secondmate's per-home root, is found whatever the project's location. Only a
+# slot outside a recognizable pool falls back to the configured project pool.
 fm_treehouse_pool_path() {  # <project-dir> <worktree>
-  local rc=0 project parent root=
-  project=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || project=$1
-  parent=$(dirname "$project")
-  if [ "$(basename "$parent")" = projects ]; then
-    root=$(fm_treehouse_spawn_root "$(dirname "$parent")") || return 2
-  fi
-  node "$(dirname "${BASH_SOURCE[0]}")/fm-treehouse-pool-path.mjs" "$1" "$2" ${root:+"$root"} || rc=$?
+  local rc=0
+  node "$(dirname "${BASH_SOURCE[0]}")/fm-treehouse-pool-path.mjs" "$1" "$2" || rc=$?
   case "$rc" in
     0|1) return "$rc" ;;
     *) return 2 ;;

@@ -281,7 +281,36 @@ test_treehouse_root_under_the_home_is_refused() {
   pass "an absolute TREEHOUSE_ROOT under the home is refused"
 }
 
+test_local_secondmate_slot_outside_projects_resolves_in_its_pool() {
+  local case_dir mate user project root top identity pool slot out status
+  case_dir="$TMP_ROOT/outside-projects"
+  make_main_home "$case_dir"
+  make_mate_home "$case_dir" local
+  mate="$case_dir/mate-home"
+  user="$case_dir/user-home"
+  mkdir -p "$user"
+  project="$case_dir/elsewhere/project"
+  git clone --quiet "file://$case_dir/origin.git" "$project"
+  root=$(HOME="$user" spawn_root_for "$mate")
+  [ -n "$root" ] || fail "a local secondmate spawn root was empty"
+  top=$(git -C "$project" rev-parse --show-toplevel)
+  identity=$(git -C "$top" remote get-url origin)
+  pool="$root/.treehouse/$(basename "$top")-$(printf '%s' "$identity" | sha256sum | cut -c1-6)"
+  slot="$pool/1/project"
+  mkdir -p "$pool"
+  git -C "$project" worktree add --quiet --detach "$slot"
+  printf '{"worktrees":[{"name":"1","path":"%s"}]}\n' "$slot" > "$pool/treehouse-state.json"
+  printf 'task=mate-task\nhome=%s\n' "$mate" > "$pool/1/.fm-slot-owner"
+  status=0
+  out=$(HOME="$user" FM_HOME="$mate" /bin/bash -c '. "$1" && fm_treehouse_pool_path "$2" "$3"' \
+    _ "$ROOT/bin/fm-wake-lib.sh" "$project" "$slot") || status=$?
+  expect_code 0 "$status" "a secondmate slot of a project outside its projects directory was not found in its pool"
+  [ "$out" = "$slot" ] || fail "the secondmate slot resolved to the wrong pool path: $out"
+  pass "a local secondmate slot resolves in its own pool when the project is outside projects/"
+}
+
 test_local_secondmate_pool_root_is_outside_the_home
+test_local_secondmate_slot_outside_projects_resolves_in_its_pool
 test_relative_treehouse_root_is_ignored
 test_treehouse_root_under_the_home_is_refused
 test_local_secondmate_spawns_from_its_own_clone_pool
