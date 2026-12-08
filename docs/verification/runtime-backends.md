@@ -2732,7 +2732,7 @@ ok - real rex: kill closes exactly the task tab and the recorded server proves i
 ok - real rex: relaunch reclaim opens a tab in the exact session, and a gone session returns 2 creating nothing
 ok - real rex: all state-changing calls stayed within this run's private server
 ok - real rex: passive reads disable autostart and do not start a stopped server
-ok - real rex: after server restart, the recorded session is gone and reclaim creates nothing
+ok - real rex: after a server restart with its state lost, the recorded session is gone and reclaim creates nothing
 ok - real rex: the push capability gate passes without starting a server
 ok - real rex: a driven blocked edge returns its record, with Rex's kind and message, 503ms after the report was sent
 ok - real rex: the watcher fast path enqueues a stale wake carrying Rex's blocked kind and message
@@ -2753,7 +2753,7 @@ ok - claude (2.1.339 (Claude Code)): real idle composer classifies empty on rex
 ok - claude (2.1.339 (Claude Code)): the same idle screen read cursorless is not pending (verdict: empty)
 ok - codex (codex-cli 0.169.0): real idle composer classifies empty on rex
 ok - codex (codex-cli 0.169.0): the same idle screen read cursorless is not pending (verdict: empty)
-not ok - opencode (1.17.6): idle composer never classified empty on rex (last verdict: unknown)
+not ok - opencode (1.19.6): idle composer never classified empty on rex (last verdict: unknown)
 ok - pi (1.8.0): real idle composer classifies empty on rex
 ok - pi (1.8.0): the same idle screen read cursorless is not pending (verdict: empty)
 # harness absent, not verified here: grok
@@ -2766,7 +2766,8 @@ ok - real rex: all state-changing calls stayed within this run's private server
 ```
 
 Antigravity's idle composer is proven through its `agy` process identity; its spawn, steer, interrupt, exit, and relaunch are not yet verified on Rex.
-OpenCode 1.17.6, older than the 1.19.3 recorded under "Worker tools on Rex", printed an empty capture and failed the same way with the composer code before Antigravity and Cortex identity were added.
+The OpenCode line comes from a rerun against an isolated OpenCode 1.19.6 (`npm install --prefix <scratch>/oc opencode-ai@1.19.6`, first on `PATH` for that run only; the host's own OpenCode was not changed), the same as above with `PATH=<tarball dir>:<scratch>/oc/node_modules/.bin:$PATH`, also with `FM_REX_COMPOSER_LIVE_POLLS=120`.
+Rex's capture of the OpenCode tab stayed empty for the whole budget, while the same OpenCode 1.19.6 drew its composer in a plain pseudo-terminal, so OpenCode's idle composer is not verified on Rex 1.0.1 and stays open for a decision.
 Cortex Code is not installed on this host, so it stays refused on Rex.
 
 ### Push events

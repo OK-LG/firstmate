@@ -155,4 +155,4 @@ rex_test_start_server || fail "the private Rex server did not recover after rest
   || fail "a session lost at server stop must be proven missing after the private server recovers"
 fm_backend_rex_create_task_in_session "$SMOKE_SID" fm-test-after-restart "$WORK" >/dev/null 2>&1
 [ "$?" = 2 ] || fail "reclaim in a session lost at server stop must return 2"
-pass "real rex: after server restart, the recorded session is gone and reclaim creates nothing"
+pass "real rex: after a server restart with its state lost, the recorded session is gone and reclaim creates nothing"
