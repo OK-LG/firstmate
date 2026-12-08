@@ -2181,9 +2181,9 @@ fm_treehouse_project_lock_acquire() {  # <lock-path>
 
 # Resolve pool membership without changing its evidence: Treehouse v2.0.1's
 # status recovery can rewrite corrupt state while omitting symlinked slots.
-# fm-treehouse-pool-path.mjs reads the configured project's authoritative pool
-# state directly, matching physical checkout identity rather than Git common
-# directories so separate clones sharing a pool can use the same slot.
+# fm-treehouse-pool-path.mjs reads the slot's authoritative pool state directly
+# (located as described below), matching physical checkout identity rather than
+# Git common directories so separate clones sharing a pool can use the same slot.
 # Exit 0 prints its unique recorded pool path, preserving symlink components;
 # exit 1 means no live pool match; exit 2 means uncertainty and must refuse
 # mutation. Invalid config/state, ambiguous matches, or an omitted entry with a
