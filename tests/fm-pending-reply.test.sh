@@ -43,10 +43,12 @@
 #      per line
 #  21. The correlation id falls back to sha256sum or shasum when openssl is
 #      absent, and prints nothing when neither hashing tool is available
-#  22. A --resolve-key closing note to a secondmate expects no reply: its
-#      durable close satisfies its expectation, so the missed-report window
+#  22. A --resolve-key --closing-note send to a secondmate expects no reply:
+#      its durable close satisfies its expectation, so the missed-report window
 #      passes with no recovery and no blocker, while an ordinary marked request
-#      sent the same way still recovers once and then escalates
+#      and a plain --resolve-key answer still recover once and then escalate,
+#      and a closing note that quotes another open request's corr= token
+#      leaves that request awaiting its reply
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -1667,7 +1669,7 @@ test_closing_note_creates_no_missed_reply_blocker() {
   fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "sess:fm-hibit"
   printf 'blocked [key=old-item]: waiting on the retired upgrade window\n' > "$state/hibit.status"
 
-  run_send "$fb" "$home" "$log" hibit --resolve-key old-item \
+  run_send "$fb" "$home" "$log" hibit --resolve-key old-item --closing-note \
     "Closing this: the upgrade window was retired, nothing left to do"; rc=$?
   expect_code 0 "$rc" "the closing send should succeed"
   body=$(latest_record_body "$home" hibit)
@@ -1696,7 +1698,7 @@ test_closing_note_creates_no_missed_reply_blocker() {
     fail "a closing note left an open pending-reply expectation for its mate"
   fi
   unset FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
-  pass "a --resolve-key closing note to a secondmate creates no blocker after the missed-report window"
+  pass "a --closing-note send to a secondmate creates no blocker after the missed-report window"
 }
 
 test_ordinary_marked_request_still_escalates() {
@@ -1733,6 +1735,77 @@ test_ordinary_marked_request_still_escalates() {
   [ "$open" = "pending-reply-$corr" ] || fail "the missed-reply blocker should be open, got '$open'"
   unset FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
   pass "an ordinary marked request still creates and escalates its expectation"
+}
+
+test_plain_resolve_key_answer_still_escalates() {
+  local dir fb log home state sm_home hook_log rc corr open
+  dir="$TMP_ROOT/plain-answer-escalates"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); log="$dir/send.log"
+  home=$(setup_parent plain-answer-escalates)
+  state="$home/state"
+  sm_home="$home/sm"; mkdir -p "$sm_home/state"
+  hook_log="$dir/recovery.log"; : > "$hook_log"
+  # Invoked indirectly through FM_PENDING_REPLY_SEND_HOOK.
+  # shellcheck disable=SC2329
+  recovery_hook() { printf 'recovered\n' >> "$hook_log"; }
+  export -f recovery_hook
+  export hook_log FM_PENDING_REPLY_SEND_HOOK='recovery_hook' FM_PENDING_REPLY_NOW=9950
+  fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "sess:fm-hibit"
+  printf 'blocked [key=which-host]: which host should I use?\n' > "$state/hibit.status"
+
+  run_send "$fb" "$home" "$log" hibit --resolve-key which-host "use host B"; rc=$?
+  expect_code 0 "$rc" "the plain answer should succeed"
+  corr=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" hibit)")
+  [ "${#corr}" -eq 16 ] || fail "the plain answer should carry a correlation, got '$corr'"
+  [ "$(phase_of "$state" "$corr")" = awaiting_report ] \
+    || fail "a plain answer should await its reply, got $(phase_of "$state" "$corr")"
+
+  run_missed_report_window "$state" "$corr" "$sm_home"
+  [ "$(grep -c recovered "$hook_log")" = 1 ] || fail "a plain answer with no reply should get exactly one recovery"
+  [ "$(phase_of "$state" "$corr")" = escalated ] \
+    || fail "a plain answer with no reply should escalate, got $(phase_of "$state" "$corr")"
+  open=$(status_open_decisions "$state/hibit.status" | cut -f1)
+  [ "$open" = "pending-reply-$corr" ] || fail "only the missed-reply blocker should be open, got '$open'"
+  unset FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
+  pass "a plain --resolve-key answer keeps reply tracking: one recovery, then escalation"
+}
+
+test_closing_note_never_resolves_a_quoted_corr() {
+  local dir fb log home state sm_home rc corr_a corr_b rec_b f
+  dir="$TMP_ROOT/closing-note-quoted-corr"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); log="$dir/send.log"
+  home=$(setup_parent closing-note-quoted-corr)
+  state="$home/state"
+  sm_home="$home/sm"; mkdir -p "$sm_home/state"
+  export FM_PENDING_REPLY_NOW=9970
+  fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "sess:fm-hibit"
+  : > "$state/hibit.status"
+
+  run_send "$fb" "$home" "$log" hibit "report which upgrade window you picked"; rc=$?
+  expect_code 0 "$rc" "the ordinary request should succeed"
+  corr_a=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" hibit)")
+  [ "$(phase_of "$state" "$corr_a")" = awaiting_report ] \
+    || fail "the ordinary request should await its reply, got $(phase_of "$state" "$corr_a")"
+
+  printf 'blocked [key=old-item]: waiting on the retired upgrade window\n' > "$state/hibit.status"
+  run_send "$fb" "$home" "$log" hibit --resolve-key old-item --closing-note \
+    "Closing old-item; the open ask corr=$corr_a is separate"; rc=$?
+  expect_code 0 "$rc" "the closing note should succeed"
+
+  [ "$(phase_of "$state" "$corr_a")" = awaiting_report ] \
+    || fail "a closing note quoting corr=$corr_a resolved that other request: $(phase_of "$state" "$corr_a")"
+  corr_b=
+  for f in "$state"/pending-replies/*; do
+    [ -f "$f" ] || continue
+    [ "$(basename "$f")" = "$corr_a" ] && continue
+    corr_b=$(basename "$f")
+  done
+  [ -n "$corr_b" ] || fail "the closing note should mint its own correlation"
+  rec_b=$(fm_pending_reply_path "$state" "$corr_b")
+  [ "$(fm_pending_reply_get "$rec_b" resolved_via)" = close ] \
+    || fail "the closing note's own expectation should be resolved by its close"
+  unset FM_PENDING_REPLY_NOW
+  pass "a closing note never resolves another request's quoted corr= token"
 }
 
 test_remote_repost_waits_for_the_reply_channel() {
@@ -2706,6 +2779,8 @@ test_correlations_reuse_only_for_matching_open_task
 test_tick_end_to_end_missed_then_escalate
 test_closing_note_creates_no_missed_reply_blocker
 test_ordinary_marked_request_still_escalates
+test_plain_resolve_key_answer_still_escalates
+test_closing_note_never_resolves_a_quoted_corr
 test_failed_send_discards_undelivered_expectation
 test_remote_repost_waits_for_the_reply_channel
 test_mirrored_remote_reply_never_triggers_a_repost

@@ -34,10 +34,13 @@
 #      shows closes that entry, including a blocked: line whose note trails a
 #      "[key=...]" token the key grammar reads as prose. A key nothing owns
 #      still refuses, and that refusal hands the operator's message back intact.
-#  10. A remote secondmate closing note expects no reply: its delivered close
-#      satisfies its pending-reply expectation, while an unconfirmed transport
-#      closes nothing and keeps the expectation armed until the
-#      correlation-reusing resend lands.
+#  10. A remote secondmate closing note (--resolve-key with --closing-note)
+#      expects no reply: its delivered close satisfies its pending-reply
+#      expectation, while an unconfirmed transport closes nothing and keeps the
+#      expectation armed until the correlation-reusing resend lands. A plain
+#      --resolve-key answer keeps its expectation awaiting a reply, and
+#      --closing-note refuses before sending without --resolve-key, with --key,
+#      with --fire-and-forget, or with an explicit backend target.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -629,7 +632,7 @@ test_remote_closing_note_expects_no_reply() {
   env PATH="$fb:$PATH" \
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
-    "$SEND" rsm --resolve-key old-item "Closing: the host was retired" >/dev/null 2>&1; rc=$?
+    "$SEND" rsm --resolve-key old-item --closing-note "Closing: the host was retired" >/dev/null 2>&1; rc=$?
   expect_code 0 "$rc" "a remote closing note should succeed"
   corr=$(only_pending_corr "$home") || fail "the remote closing note should keep one expectation record for its resend contract"
   rec=$(fm_pending_reply_path "$home/state" "$corr")
@@ -654,7 +657,7 @@ test_remote_unconfirmed_closing_note_stays_armed() {
   env PATH="$fb:$PATH" \
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=255 \
-    "$SEND" rsm --resolve-key old-item "Closing: the host was retired" >/dev/null 2>&1; rc=$?
+    "$SEND" rsm --resolve-key old-item --closing-note "Closing: the host was retired" >/dev/null 2>&1; rc=$?
   [ "$rc" -ne 0 ] || fail "an unconfirmed remote closing note should exit nonzero"
   corr=$(only_pending_corr "$home") || fail "an unconfirmed closing note must keep its expectation"
   rec=$(fm_pending_reply_path "$home/state" "$corr")
@@ -669,7 +672,7 @@ test_remote_unconfirmed_closing_note_stays_armed() {
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
     FM_PENDING_REPLY_EXISTING_CORR="$corr" \
-    "$SEND" rsm --resolve-key old-item "Closing: the host was retired" >/dev/null 2>&1; rc=$?
+    "$SEND" rsm --resolve-key old-item --closing-note "Closing: the host was retired" >/dev/null 2>&1; rc=$?
   expect_code 0 "$rc" "the correlation-reusing resend should succeed"
   [ "$(only_pending_corr "$home")" = "$corr" ] || fail "the resend minted a second expectation"
   [ "$(fm_pending_reply_get "$rec" phase)" = resolved ] \
@@ -679,6 +682,68 @@ test_remote_unconfirmed_closing_note_stays_armed() {
     fail "the landed closing note left a decision open: $out"
   fi
   pass "fm-send --resolve-key: an unconfirmed remote closing note stays armed until its resend lands"
+}
+
+test_remote_plain_answer_keeps_reply_expectation() {
+  local dir fb log home ssh_log rc corr rec
+  dir="$TMP_ROOT/remote-plain-answer"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); log="$dir/send.log"; ssh_log="$dir/ssh.log"; : > "$ssh_log"
+  home=$(setup_remote_home remote-plain-answer)
+  printf 'blocked [key=which-host]: which host should I use?\n' > "$home/state/rsm.status"
+
+  : > "$log"
+  env PATH="$fb:$PATH" \
+    FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
+    "$SEND" rsm --resolve-key which-host "use host B" >/dev/null 2>&1; rc=$?
+  expect_code 0 "$rc" "a plain remote answer should succeed"
+  sed -E 's/ \[at=[0-9]+\]//' "$home/state/rsm.status" | grep -qF 'resolved [key=which-host]: answered: use host B' \
+    || fail "the plain answer did not close its item: $(cat "$home/state/rsm.status")"
+  corr=$(only_pending_corr "$home") || fail "a plain answer should keep one expectation record"
+  rec=$(fm_pending_reply_path "$home/state" "$corr")
+  [ "$(fm_pending_reply_get "$rec" phase)" = awaiting_report ] \
+    || fail "a plain answer must keep awaiting its reply, got $(fm_pending_reply_get "$rec" phase)"
+  [ -z "$(fm_pending_reply_get "$rec" resolved_via)" ] \
+    || fail "a plain answer must not be resolved by its close"
+  pass "fm-send --resolve-key: a plain remote answer keeps its pending-reply expectation"
+}
+
+test_closing_note_misuse_refuses() {
+  local dir fb log home ssh_log err rc
+  dir="$TMP_ROOT/closing-note-misuse"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); log="$dir/send.log"; ssh_log="$dir/ssh.log"; : > "$ssh_log"; err="$dir/send.err"
+  home=$(setup_remote_home closing-note-misuse)
+  printf 'blocked [key=old-item]: waiting on a retired host\n' > "$home/state/rsm.status"
+  run_closing_misuse() {
+    : > "$log"
+    env PATH="$fb:$PATH" \
+      FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+      FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
+      "$SEND" "$@" >/dev/null 2>"$err"
+  }
+
+  run_closing_misuse rsm --closing-note "Closing: the host was retired"; rc=$?
+  [ "$rc" -ne 0 ] || fail "--closing-note without --resolve-key should refuse"
+  assert_contains "$(cat "$err")" "--closing-note requires at least one --resolve-key" \
+    "the missing --resolve-key refusal should be explicit"
+  run_closing_misuse rsm --closing-note --fire-and-forget 0123456789abcdef "Closing"; rc=$?
+  [ "$rc" -ne 0 ] || fail "--closing-note with --fire-and-forget should refuse"
+  run_closing_misuse rsm --resolve-key old-item --closing-note --fire-and-forget 0123456789abcdef "Closing"; rc=$?
+  [ "$rc" -ne 0 ] || fail "--closing-note with --resolve-key and --fire-and-forget should refuse"
+  run_closing_misuse rsm --resolve-key old-item --closing-note --key Enter; rc=$?
+  [ "$rc" -ne 0 ] || fail "--closing-note with --key should refuse"
+  run_closing_misuse sess:elsewhere --resolve-key old-item --closing-note "Closing"; rc=$?
+  [ "$rc" -ne 0 ] || fail "--closing-note with an explicit backend target should refuse"
+
+  [ ! -s "$ssh_log" ] || fail "a refused closing note still crossed the transport: $(cat "$ssh_log")"
+  [ ! -s "$log" ] || fail "a refused closing note still typed text: $(cat "$log")"
+  if only_pending_corr "$home" >/dev/null; then
+    fail "a refused closing note still created a pending-reply expectation"
+  fi
+  if grep -F 'resolved' "$home/state/rsm.status" >/dev/null; then
+    fail "a refused closing note still closed something: $(cat "$home/state/rsm.status")"
+  fi
+  pass "fm-send --closing-note: refuses before sending without --resolve-key, with --key, --fire-and-forget, or an explicit target"
 }
 
 test_flag_misuse_refuses() {
@@ -1268,6 +1333,8 @@ test_remote_reply_corr_tag_does_not_block_resolve_key
 test_remote_transport_failure_does_not_close
 test_remote_closing_note_expects_no_reply
 test_remote_unconfirmed_closing_note_stays_armed
+test_remote_plain_answer_keeps_reply_expectation
+test_closing_note_misuse_refuses
 test_flag_misuse_refuses
 test_reserved_pending_reply_key_closes_through_resolve_key
 test_unrelated_writer_cannot_close_or_hijack_reserved_key

@@ -8,9 +8,10 @@
 # line in the asked task's own parent status log, or a document it points to -
 # never from transport success, chat content, unrelated status activity, or
 # another task's line that echoes or quotes the token. The one other resolution
-# is a --resolve-key closing note, which expects no reply: bin/fm-send.sh marks
-# its expectation satisfied by its own durable decision close, after delivery
-# (fm_pending_reply_resolve_by_close).
+# is a --closing-note send (bin/fm-send.sh --resolve-key <key> --closing-note),
+# which expects no reply: bin/fm-send.sh marks its expectation satisfied by its
+# own durable decision close, after delivery (fm_pending_reply_resolve_by_close).
+# A plain --resolve-key answer keeps its expectation, recovery, and escalation.
 #
 # Safety property (captain direction 2026-07-22): a secondmate agent may ignore
 # the marker and answer only in its visible conversation. The parent must notice
@@ -66,8 +67,8 @@
 #                           lifecycle note below); empty until then
 #   resolved_epoch=
 #   resolved_via=           status | document | helper | close | empty
-#                           (close: a --resolve-key closing note satisfied by
-#                           its own durable close; fm_pending_reply_resolve_by_close)
+#                           (close: a --closing-note send satisfied by its own
+#                           durable close; fm_pending_reply_resolve_by_close)
 #   reply_child_id=         opt-in resolving child's task id, or "-"
 #   reply_child_state=      that child's fm-crew-state verdict as the reply
 #                           recorded it, or "unknown" (see the child result
@@ -835,10 +836,13 @@ _fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-o
 }
 
 # Satisfy a closing note's expectation with the durable close it carried.
-# bin/fm-send.sh calls this only after a --resolve-key send was durably
+# bin/fm-send.sh calls this only after a --closing-note send was durably
 # delivered AND every named key's close was durably written: such a send exists
 # to close the keyed item, so the close itself is its answer and no correlated
-# report is expected. The expectation is still created before delivery, so the
+# report is expected. A plain --resolve-key answer never reaches this call and
+# keeps its expectation. The closing note's correlation is one it minted itself
+# or one requested explicitly through FM_PENDING_REPLY_EXISTING_CORR, never one
+# quoted in its text. The expectation is still created before delivery, so the
 # corr token keeps the transport's idempotent-resend contract; an undelivered or
 # unconfirmed send never reaches this call and stays armed exactly like any
 # other request. Idempotent, and it closes any escalation an earlier
