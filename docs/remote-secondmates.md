@@ -522,6 +522,7 @@ Its send leg rings detached, so the remote job returns right after the commit an
 For ordinary and fire-and-forget records, the detached ringer retries a doorbell that did not land for a short bounded time.
 A swallowed doorbell for an ordinary reply-bearing request surfaces through the parent's pending-reply recovery and escalation.
 Its recovery request rings the doorbell again when it is enqueued.
+A closing note sent with `--resolve-key` expects no reply, because its delivered close satisfies its expectation, so a swallowed doorbell for one waits for the next ring into that inbox.
 A fire-and-forget record, such as a reconcile ask, gets its single watcher retry ring only on the local plane, and only when `config/wait-no-turns` is present: after the detached ringer stops, a swallowed remote doorbell for one waits for the next ring into that inbox.
 
 ### Remote reads

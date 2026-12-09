@@ -7,7 +7,10 @@
 # outbound message, and later resolves that expectation only from a correlated
 # line in the asked task's own parent status log, or a document it points to -
 # never from transport success, chat content, unrelated status activity, or
-# another task's line that echoes or quotes the token.
+# another task's line that echoes or quotes the token. The one other resolution
+# is a --resolve-key closing note, which expects no reply: bin/fm-send.sh marks
+# its expectation satisfied by its own durable decision close, after delivery
+# (fm_pending_reply_resolve_by_close).
 #
 # Safety property (captain direction 2026-07-22): a secondmate agent may ignore
 # the marker and answer only in its visible conversation. The parent must notice
@@ -62,7 +65,9 @@
 #                           escalation was closed again (see the escalation
 #                           lifecycle note below); empty until then
 #   resolved_epoch=
-#   resolved_via=           status | document | helper | empty
+#   resolved_via=           status | document | helper | close | empty
+#                           (close: a --resolve-key closing note satisfied by
+#                           its own durable close; fm_pending_reply_resolve_by_close)
 #   reply_child_id=         opt-in resolving child's task id, or "-"
 #   reply_child_state=      that child's fm-crew-state verdict as the reply
 #                           recorded it, or "unknown" (see the child result
@@ -825,6 +830,47 @@ _fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-o
   fm_pending_reply_set "$rec" resolved_via "$via" || return 1
   # The record is resolved either way; a failed close stays retryable from the
   # watcher tick rather than turning a settled request back into a failure.
+  _fm_pending_reply_close_escalation_locked "$state" "$corr" || true
+  return 0
+}
+
+# Satisfy a closing note's expectation with the durable close it carried.
+# bin/fm-send.sh calls this only after a --resolve-key send was durably
+# delivered AND every named key's close was durably written: such a send exists
+# to close the keyed item, so the close itself is its answer and no correlated
+# report is expected. The expectation is still created before delivery, so the
+# corr token keeps the transport's idempotent-resend contract; an undelivered or
+# unconfirmed send never reaches this call and stays armed exactly like any
+# other request. Idempotent, and it closes any escalation an earlier
+# delivery-unknown episode of the same correlation opened. resolved_via=close.
+fm_pending_reply_resolve_by_close() {  # <state-dir> <corr_id>
+  local state=$1 corr=$2 lock rc=0
+  local STATE FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK
+  STATE=$state
+  lock="$state/.pending-reply-$corr.lock"
+  # Deliberately undirected: bin/fm-wake-lib.sh is expanded once at the
+  # fm_pending_reply_try_resolve site.
+  . "$_FM_PENDING_REPLY_LIB_DIR/fm-wake-lib.sh"
+  fm_lock_acquire_wait "$lock" || return 1
+  _fm_pending_reply_resolve_by_close_locked "$@" || rc=$?
+  fm_lock_release "$lock"
+  return "$rc"
+}
+
+_fm_pending_reply_resolve_by_close_locked() {  # <state-dir> <corr_id>
+  local state=$1 corr=$2 rec now
+  rec=$(fm_pending_reply_path "$state" "$corr")
+  [ -f "$rec" ] && [ ! -L "$rec" ] || return 1
+  if [ "$(fm_pending_reply_get "$rec" phase)" != resolved ]; then
+    now=$(fm_pending_reply_now)
+    # The caller proved delivery before closing; a delivery commit that failed
+    # after the enqueue left only its recovery marker, so record it here.
+    fm_pending_reply_mark_delivered "$state" "$corr" "$now" || return 1
+    rm -f "$(fm_pending_reply_delivery_confirmation_path "$state" "$corr")" 2>/dev/null || true
+    fm_pending_reply_set "$rec" phase resolved || return 1
+    fm_pending_reply_set "$rec" resolved_epoch "$now" || return 1
+    fm_pending_reply_set "$rec" resolved_via close || return 1
+  fi
   _fm_pending_reply_close_escalation_locked "$state" "$corr" || true
   return 0
 }
