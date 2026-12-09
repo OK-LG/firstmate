@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Steer a task by durable record: write the message into the task's steering
 # inbox and ring a constant doorbell through its backend endpoint, best-effort.
-# Usage: fm-send.sh <target> [--resolve-key <key>]... [--fire-and-forget <delivery-id>] <text...>
+# Usage: fm-send.sh <target> [--resolve-key <key>]... [--closing-note] [--fire-and-forget <delivery-id>] <text...>
 #   <target> may be an exact task id, a legacy fm-<id> task label resolved
 #   through this home's state/<id>.meta, or an explicit well-formed backend
 #   target. fm-send refuses unresolved guesses rather than falling back to a
@@ -124,6 +124,8 @@
 # inspect (it can no longer reconcile or escalate on its own). Only a
 # failed enqueue discards the expectation. On the typed plane an unconfirmed submit (exit 3) keeps
 # it armed rather than dropping it, and only a proven send failure discards it.
+# The one exception is a --closing-note send, whose own durable close
+# satisfies its expectation (Decision closure below).
 # Set FM_PENDING_REPLY_EXISTING_CORR=<id> when re-sending a recovery request
 # for an already-open expectation so a second record is not created. Direct
 # unmarked captain input never creates one. A marked secondmate instruction
@@ -200,7 +202,22 @@
 # through that other ledger alone; the status log's own emptiness is stated as
 # the emptiness of that FILE, never as a claim about the task. The plain resend
 # delivers the message without closing any decision. After a delivered close it
-# also re-folds and fails loudly if the named key is still open. On the inbox plane
+# also re-folds and fails loudly if the named key is still open. A plain
+# --resolve-key answer keeps full reply tracking: its marked secondmate send
+# keeps its pending-reply expectation, recovery, and missed-report escalation,
+# because an answer that unblocks a lead still needs the lead to act on it.
+# Only a send that also carries --closing-note expects no reply. --closing-note
+# is valid only with at least one --resolve-key, so it is refused, before
+# anything is sent, alone, with --key, with --fire-and-forget, and with an
+# explicit backend target. Once every named key of a delivered closing note is
+# durably closed, its pending-reply expectation is marked satisfied by that
+# close (fm_pending_reply_resolve_by_close, resolved_via=close), so it never
+# becomes a missed-report blocker. A closing note always mints its own
+# correlation and never reuses one quoted as a corr= token in its text, so it
+# can never satisfy another request's expectation; only the printed
+# FM_PENDING_REPLY_EXISTING_CORR resend reuses its own. An undelivered,
+# unconfirmed, or unclosed closing note keeps its expectation armed exactly as
+# an ordinary request's. On the inbox plane
 # the close happens at ENQUEUE time, because enqueue is durable delivery to
 # the task's record; the worker reading the answer late is covered by the
 # acknowledgement re-ring ladder. On the typed plane it still waits for the
@@ -538,6 +555,7 @@ fi
 # must precede --key or the message text; everything after the last flag is the
 # message exactly as before, so ordinary sends are byte-identical.
 RESOLVE_KEYS=
+CLOSING_NOTE=0
 FIRE_AND_FORGET_ID=
 fm_send_add_resolve_key() { # <key>
   local k=$1
@@ -569,6 +587,10 @@ while :; do
     fm_send_add_resolve_key "${1#--resolve-key=}" || exit 1
     shift
     ;;
+  --closing-note)
+    CLOSING_NOTE=1
+    shift
+    ;;
   --fire-and-forget)
     [ $# -ge 2 ] || {
       echo "error: --fire-and-forget requires a delivery id" >&2
@@ -592,6 +614,11 @@ while :; do
   *) break ;;
   esac
 done
+
+if [ "$CLOSING_NOTE" = 1 ] && [ -z "$RESOLVE_KEYS" ]; then
+  echo "error: --closing-note requires at least one --resolve-key; a closing note closes a keyed item" >&2
+  exit 1
+fi
 
 if [ "$TARGET_BACKEND" != remote ]; then
   fm_backend_validate "$TARGET_BACKEND" || exit 1
@@ -768,6 +795,7 @@ if [ -n "$RESOLVE_KEYS" ]; then
     resolve_refused_keys="${resolve_refused_keys}${resolve_refused_keys:+ }$k"
     resolve_resend_args="$resolve_resend_args --resolve-key '<key>'"
   done
+  [ "$CLOSING_NOTE" != 1 ] || resolve_resend_args="$resolve_resend_args --closing-note"
   # Nothing owns a refused key, so refuse rather than deliver. Sending the
   # answer anyway would leave the decision open behind an answer the operator
   # believes settled it - the orphaned decision --resolve-key exists to
@@ -899,6 +927,20 @@ fm_send_feed_resolved_holds() { # <answer-text>
   fi
 }
 
+# Close everything a delivered --resolve-key send answered. A --closing-note
+# send then satisfies its own pending-reply expectation with that durable close
+# (header "Decision closure"); a plain answer keeps its expectation armed. A
+# failed close returns before the expectation is touched. A failure to satisfy
+# it is bookkeeping after delivery, so it only warns.
+fm_send_close_answered() { # <answer-text>
+  fm_send_close_resolved_keys "$1" || return 1
+  fm_send_feed_resolved_holds "$1" || return 1
+  [ "$CLOSING_NOTE" = 1 ] && [ -n "$PENDING_REPLY_CORR" ] || return 0
+  fm_pending_reply_resolve_by_close "$STATE" "$PENDING_REPLY_CORR" ||
+    echo "warning: reply-tracking-degraded (steer delivered, do not resend): the closing note's decision was closed, but its pending-reply expectation $PENDING_REPLY_CORR could not be marked satisfied by that close, so it may still report a missed reply. Inspect $STATE." >&2
+  return 0
+}
+
 # Resolve the target's harness from its meta (recorded by fm-spawn), used to
 # scope the codex `$<skill>` popup-settle below and the kiro composer rules
 # above. A task selector carries meta. An explicit backend-target escape hatch
@@ -976,6 +1018,8 @@ else
     if [ "${FM_PENDING_REPLY_EXISTING_CORR+x}" = x ]; then
       existing_corr_explicit=1
       existing_corr=$FM_PENDING_REPLY_EXISTING_CORR
+    elif [ "$CLOSING_NOTE" = 1 ]; then
+      existing_corr=
     else
       existing_corr=$(fm_pending_reply_extract_corr "$MESSAGE")
     fi
@@ -1172,8 +1216,7 @@ else
       fi
     fi
     if [ -n "$RESOLVE_KEYS" ]; then
-      fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
-      fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
+      fm_send_close_answered "$RESOLVE_ANSWER_TEXT" || exit 1
     fi
     exit 0
   fi
@@ -1264,8 +1307,7 @@ else
     # The answer is durably sent: close each answered decision at enqueue time
     # (answerer-closes; see the header contract).
     if [ -n "$RESOLVE_KEYS" ]; then
-      fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
-      fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
+      fm_send_close_answered "$RESOLVE_ANSWER_TEXT" || exit 1
     fi
     # Ring the doorbell, bounded: no ring outcome changes the exit status, and
     # no ring can hold this send open past its bound, because the record is
@@ -1413,8 +1455,7 @@ else
   # Delivery is fully confirmed: close each answered decision in this home's
   # ledger (answerer-closes; see the header contract).
   if [ -n "$RESOLVE_KEYS" ]; then
-    fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
-    fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
+    fm_send_close_answered "$RESOLVE_ANSWER_TEXT" || exit 1
   fi
   # Submit landed with exact empty. Confirmation only proves the text was
   # accepted; the harness still needs a beat to spin up the
