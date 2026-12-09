@@ -67,7 +67,12 @@
 #
 # Classification (fm_busy_classify): busy | idle | unknown | dead, always
 # with the producing source as the second token. Precedence:
-#   1. dead endpoint (fm_busy_classify_live only) -> dead endpoint-gone
+#   1. dead endpoint (fm_busy_classify_live only) -> dead endpoint-gone; and
+#      for a rex task whose record (rule 4) says busy, a block whose agent
+#      fm_backend_agent_state reads `dead` or `missing` -> dead endpoint-gone,
+#      because a Rex server restart kills the agent mid-turn without any
+#      closing hook and restores its block as a bare login shell, so the
+#      record would otherwise read busy until BUSY_TURN_MAX_SECS
 #   2. a t3code task: the T3 server's busy, idle, or unknown verdict
 #      (the provider reports it for claude and codex alike, and no
 #      shell sits in front of the agent)
@@ -1192,7 +1197,9 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [
     out=${out#* }
     r_source=${out%% *}
     if fm_busy_source_trusted "$harness" "$r_source"; then
-      if [ "$r_state" = busy ] && [ "$r_source" = fm-spawn ] && [ -n "$tail40" ] \
+      if [ "$r_state" = busy ] && [ "$backend" = rex ] && fm_busy_rex_agent_gone "$target"; then
+        printf 'dead endpoint-gone'
+      elif [ "$r_state" = busy ] && [ "$r_source" = fm-spawn ] && [ -n "$tail40" ] \
         && printf '%s' "$tail40" | fm_busy_launch_prompt_parked "$harness"; then
         printf 'unknown launch-prompt'
       elif [ "$r_state" = busy ] && [ "$r_source" = fm-spawn ] && [ -n "$tail40" ] \
@@ -1309,6 +1316,18 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [
       ;;
   esac
   printf 'unknown missing'
+}
+
+# fm_busy_rex_agent_gone: 0 only when the rex adapter confidently reads the
+# target block as holding no agent (`dead`) or as absent (`missing`), the
+# precedence rule 1 override for a busy record. Every other verdict, and a
+# caller that has not sourced fm-backend.sh, keeps the record's own verdict.
+fm_busy_rex_agent_gone() {  # <target>
+  command -v fm_backend_agent_state >/dev/null 2>&1 || return 1
+  case "$(fm_backend_agent_state rex "$1" 2>/dev/null)" in
+    dead|missing) return 0 ;;
+  esac
+  return 1
 }
 
 # fm_busy_classify_live: fm_busy_classify behind the one process-level

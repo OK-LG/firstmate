@@ -1767,6 +1767,12 @@ fm_backend_composer_content() {  # <backend> <target> [expected-label]
 # probe). A gone tmux window or an unqueryable herdr pane (server down, pane
 # closed), missing zellij pane, unreadable Orca terminal, or absent Tern block
 # simply fails, which IS "does not exist" for this purpose.
+# Rex also fails a block whose agent is confidently gone (fm_backend_rex_agent_state
+# reads `dead` or `missing`): a restarted Rex server restores every block under
+# its old ids as a fresh login shell, so a readable block alone would report a
+# worker whose agent died with the server as alive. Any other agent verdict
+# keeps the block-existence answer, so an unattributable process never reads
+# as death here.
 # Owns fm-crew-state.sh's pane_readable check too, so callers that only need a
 # fast alive/dead read (recovery digests, the session-start fleet digest) do
 # not re-derive it inline.
@@ -1814,7 +1820,10 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label]
     rex)
       # A read that never starts a server: an unreachable server fails.
       fm_backend_source rex || return 1
-      fm_backend_rex_target_ready "$target" "$expected_label"
+      fm_backend_rex_target_ready "$target" "$expected_label" || return 1
+      case "$(fm_backend_rex_agent_state "$target")" in
+        dead|missing) return 1 ;;
+      esac
       ;;
     t3code)
       fm_backend_source t3code || return 1

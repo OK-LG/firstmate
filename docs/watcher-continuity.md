@@ -96,6 +96,12 @@ While supervision is still needed, or the [supervision host](supervision-host.md
 StopFailure-driven continuations are paced rather than dropped during persistent API errors; after waiting, the hook stands down silently if away mode appeared or neither supervision nor such a hand-back still needs main.
 The script header owns the storm-bound mechanics, [configuration](configuration.md#environment-variables) lists the cooldown override, and [StopFailure verification](verification/supervision.md#stopfailure-auto-arm) records the Herdr-hosted evidence and deterministic regression entry point.
 
+### Claude resume rewake
+
+A Claude primary resumed in a new process, as a restarted Rex server does with `claude --resume`, lost the turn that was running without its Stop hook, so the Stop hook above never re-armed and the session sits idle.
+The second tracked `SessionStart` entry, `bin/fm-claude-resume-rewake.sh` with `asyncRewake`, wakes that session through exit 2 with the session-start instruction when the source is `resume`, work needs supervision, and no live session holds the home lock.
+That turn runs the session start, and its own turn end hands continuity back to the Stop hook; the script header owns the exact conditions, and [Claude resume rewake verification](verification/supervision.md#claude-resume-rewake) records the live evidence.
+
 ### Claude session-lock ownership
 
 The hook handles the session lock as follows:

@@ -99,6 +99,18 @@ if [ ! -d "$STATE" ] && fm_primary_root_matches "$FM_ROOT"; then
 fi
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || stand_down
 
+# Keep the verified home for the whole Claude session. A session resumed in a
+# new process (a restarted Rex server runs `claude --resume`) does not inherit
+# an FM_HOME its first launch exported, and fm-send and fm-control refuse to
+# run without one. Claude sources CLAUDE_ENV_FILE before every Bash tool
+# command and runs this hook again on each resume, so the home this hook just
+# verified is persisted there (verified on Claude Code 2.1.340,
+# docs/verification/supervision.md "Claude resume rewake"). Other hosts do not
+# set the variable, and a failed write changes nothing else.
+if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+  printf 'export FM_HOME=%q\n' "$FM_HOME" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true
+fi
+
 session_start_completed() {
   local lock_pid completion_pid
   [ -f "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ] || return 1
