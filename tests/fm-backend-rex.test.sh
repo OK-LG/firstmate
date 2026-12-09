@@ -585,6 +585,66 @@ test_agent_state_from_process_view() {
   pass "fm_backend_agent_state rex: alive/dead/ambiguous from the process view, missing on not-found, unreadable without starting a server"
 }
 
+# A Rex server restart kills the worker mid-turn (no Stop hook runs, so its busy
+# record stays busy) and restores its block under the same ids as a bare login
+# shell. Every liveness read the digest, crew state, and the watcher's busy
+# check use must then call the worker dead, while the block itself stays
+# readable - the divergence this case exists for.
+test_restored_shell_block_reads_dead_to_every_liveness_read() {
+  local dir out sid bid t state gen claude_fg
+  dir=$(new_case restored-shell)
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-t1 /tmp')
+  read -r sid _ bid <<<"$out"
+  t="${sid#session:}:${bid#block:}"
+  state="$dir/home/state"
+  mkdir -p "$dir/wt" "$dir/config" "$dir/nm"
+  git -C "$dir/wt" init -q
+  git -C "$dir/wt" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+  git -C "$dir/wt" checkout -q -b fm/t1
+  fm_write_meta "$state/t1.meta" "window=$t" "worktree=$dir/wt" "kind=ship" "backend=rex" "harness=claude"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" t1) || fail "could not arm the busy record"
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" t1 busy --gen "$gen" --source claude-hook \
+    --event user-prompt-submit || fail "could not write the busy record"
+  classify="fm_busy_classify rex '$t' claude t1 '$state'"
+  crew="NM_HOME='$dir/nm' FM_CONFIG_OVERRIDE='$dir/config' '$ROOT/bin/fm-crew-state.sh' t1"
+
+  claude_fg="{\"foreground\":{\"pid\":$DEAD_PID,\"name\":\"claude\",\"path\":\"/opt/claude\",\"argv0\":\"claude\",\"cwd\":\"/w\"},\"ancestors\":[],\"last_exit\":null}"
+  write_process "$dir" "$bid" "$claude_fg"
+  rex_env "$dir" "fm_backend_target_exists rex '$t' fm-t1" || fail "a block running its harness must exist"
+  assert_equals "busy claude-hook" "$(rex_env "$dir" ". \"\$0/bin/fm-busy-lib.sh\"; $classify")" \
+    "a live harness keeps its busy record"
+  out=$(rex_env "$dir" "$crew")
+  assert_contains "$out" "state: working" "a live busy worker reads working"
+
+  # The restart: the fake's default process view is a bare login shell.
+  rm -f "$dir/fake/process/${bid#block:}.json"
+  rex_env "$dir" "fm_backend_rex_target_ready '$t'" \
+    || fail "the restored block itself must stay readable, or this case is vacuous"
+  assert_equals dead "$(rex_env "$dir" "fm_backend_agent_state rex '$t'")" "the restored shell holds no agent"
+  rex_env "$dir" "fm_backend_target_exists rex '$t' fm-t1" \
+    && fail "a restored block holding only a login shell must not read as a live endpoint"
+  assert_equals "dead endpoint-gone" "$(rex_env "$dir" ". \"\$0/bin/fm-busy-lib.sh\"; $classify")" \
+    "a busy record left by a killed agent must not read busy"
+  out=$(rex_env "$dir" "$crew")
+  assert_contains "$out" "state: unknown" "a dead worker is not current-state working"
+  assert_contains "$out" "backend target gone: $t (agent gone, pane shell remains)" \
+    "crew state names the dead agent in the restored block"
+
+  # Anything short of a confident death keeps the existing answers.
+  write_process "$dir" "$bid" "{\"foreground\":{\"pid\":$DEAD_PID,\"name\":\"vim\",\"path\":\"/usr/bin/vim\",\"argv0\":\"vim\"},\"ancestors\":[],\"last_exit\":null}"
+  rex_env "$dir" "fm_backend_target_exists rex '$t' fm-t1" || fail "an ambiguous block must still exist"
+  assert_equals "busy claude-hook" "$(rex_env "$dir" ". \"\$0/bin/fm-busy-lib.sh\"; $classify")" \
+    "an ambiguous process view keeps the busy record"
+  touch "$dir/fake/unreachable"
+  assert_equals "busy claude-hook" "$(rex_env "$dir" ". \"\$0/bin/fm-busy-lib.sh\"; $classify")" \
+    "an unreadable server is not proof of death"
+  rex_env "$dir" "fm_backend_target_exists rex '$t' fm-t1" && fail "an unreachable server never proves an endpoint"
+  rm -f "$dir/fake/unreachable"
+  assert_equals missing "$(rex_env "$dir" "fm_backend_agent_state rex '${sid#session:}:00000000-0000-7000-8000-0000000000ff'")" \
+    "a structured not-found is missing"
+  pass "a restored Rex block holding only a login shell reads dead to the existence read, the busy classifier, and crew state"
+}
+
 # start_shell_tree: a real process tree shaped like a pane whose login shell
 # launched <leaf> through a wrapper script in its own process group: a root
 # shell (TREE_ROOT), a wrapper shell below it, and <leaf> (a stand-in under that
@@ -1318,6 +1378,7 @@ test_composer_identity_proves_a_cortex_titled_box
 test_composer_content_reads_the_styled_viewport
 test_agent_state_from_process_view
 test_agent_state_sees_a_harness_below_a_shell_foreground
+test_restored_shell_block_reads_dead_to_every_liveness_read
 test_native_busy_trusts_live_owner_only
 test_current_path_follows_foreground
 test_send_literal_and_keys

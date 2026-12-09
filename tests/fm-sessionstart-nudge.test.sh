@@ -224,14 +224,14 @@ make_run_primary() {
 run_hook() {  # <root> [args...]
   local root=$1
   shift
-  env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+  env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT -u CLAUDE_ENV_FILE \
     FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE="$root" FM_HOME="$root" PATH="$RUN_PATH" "$RUN" "$@"
 }
 
 run_hook_pi() {  # <root> [args...]
   local root=$1
   shift
-  env -u CLAUDECODE -u GROK_AGENT PI_CODING_AGENT=true FM_PI_HARNESS=pi \
+  env -u CLAUDECODE -u GROK_AGENT -u CLAUDE_ENV_FILE PI_CODING_AGENT=true FM_PI_HARNESS=pi \
     FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE="$root" FM_HOME="$root" PATH="$RUN_PATH" "$RUN" "$@"
 }
 
@@ -1119,6 +1119,87 @@ test_run_reports_a_failed_session_start_as_digest_text() {
   pass "run wrapper: a session start that cannot take the lock still opens the session and says so"
 }
 
+# A session resumed in a new process (a restarted Rex server runs `claude
+# --resume`) has no FM_HOME from its first launch. The run wrapper persists the
+# home it verified into CLAUDE_ENV_FILE, which Claude sources before every Bash
+# tool command, so a clean shell that sources the file gets the home back.
+test_run_persists_the_home_for_a_resumed_claude_session() {
+  local root="$TMP_ROOT/run env home" env_file out status=0
+  make_run_primary "$root"
+  env_file="$TMP_ROOT/run-env-home.env"
+  rm -f "$env_file"
+  out=$(env -u FM_HOME -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    CLAUDE_ENV_FILE="$env_file" FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE="$root" \
+    PATH="$RUN_PATH" "$RUN" --source resume </dev/null) || status=$?
+  expect_code 0 "$status" "run wrapper resume with an env file"
+  [ "$out" = "$NUDGE_LINE" ] || fail "persisting the home changed the resume output, got: $out"
+  # shellcheck disable=SC2016 # Expanded by the clean shell after it sources the file.
+  assert_equals "$root" "$(env -i bash -c '. "$1"; printf %s "$FM_HOME"' _ "$env_file")" \
+    "a shell sourcing the env file must get the verified home back"
+
+  rm -f "$env_file"
+  out=$(env -u FM_HOME CLAUDE_ENV_FILE="$env_file" FM_GATE_REFUSE_BYPASS=0 \
+    FM_ROOT_OVERRIDE="$TMP_ROOT/not-a-primary" PATH="$RUN_PATH" "$RUN" --source resume </dev/null) || true
+  assert_absent "$env_file" "a root outside the primary scope must persist nothing"
+  pass "run wrapper: the verified home is persisted to CLAUDE_ENV_FILE, so a resumed Claude session keeps FM_HOME"
+}
+
+REWAKE="$ROOT/bin/fm-claude-resume-rewake.sh"
+REWAKE_TEXT="This session was resumed in a new process, so the turn that was running ended without its turn-end hook and supervision is not armed while work is under way. Run \`bin/fm-session-start.sh\` now, exactly once, before executing any other instructions, then reconcile the work under way."
+fm_operational_input_encode session-start "$REWAKE_TEXT" REWAKE_LINE \
+  || fail "could not construct the expected resume rewake line"
+
+run_rewake() {  # <root> <payload>
+  printf '%s' "$2" | env -u FM_HOME -u FM_TASK_ID FM_GATE_REFUSE_BYPASS=0 \
+    FM_ROOT_OVERRIDE="$1" "$REWAKE"
+}
+
+# The resume rewake (an asyncRewake SessionStart hook) wakes an idle resumed
+# primary exactly when work needs supervision and no live session holds the
+# home: exit 2 with the session-start instruction on stderr. Everything else is
+# silent with exit 0, because a stray exit 2 would wake a session for nothing.
+test_resume_rewake_wakes_only_an_unsupervised_resumed_primary() {
+  local root="$TMP_ROOT/rewake" out status payload holder_bin holder
+  payload='{"hook_event_name":"SessionStart","source":"resume","session_id":"s1","transcript_path":"/home/u/.claude/projects/p/s1.jsonl"}'
+  make_run_primary "$root"
+
+  expect_silent_zero "resume rewake with no work under way" run_rewake "$root" "$payload"
+  printf 'window=fm:fm-t1\n' > "$root/state/t1.meta"
+
+  status=0; out=$(run_rewake "$root" "$payload" 2>&1) || status=$?
+  expect_code 2 "$status" "resume rewake with work under way and no lock"
+  [ "$out" = "$REWAKE_LINE" ] || fail "resume rewake printed unexpected output: $out"
+
+  printf '99999999\n' > "$root/state/.lock"
+  status=0; out=$(run_rewake "$root" "$payload" 2>&1) || status=$?
+  expect_code 2 "$status" "resume rewake over a dead owner's lock"
+  [ "$out" = "$REWAKE_LINE" ] || fail "resume rewake over a stale lock printed: $out"
+
+  holder_bin="$TMP_ROOT/rewake-holder/claude"
+  mkdir -p "${holder_bin%/*}"
+  ln -sf "$(command -v sleep)" "$holder_bin"
+  "$holder_bin" 60 &
+  holder=$!
+  printf '%s\n' "$holder" > "$root/state/.lock"
+  expect_silent_zero "resume rewake while a live session holds the home" run_rewake "$root" "$payload"
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  rm -f "$root/state/.lock"
+
+  expect_silent_zero "startup source" run_rewake "$root" "${payload/\"resume\"/\"startup\"}"
+  expect_silent_zero "compact source" run_rewake "$root" "${payload/\"resume\"/\"compact\"}"
+  expect_silent_zero "no payload" run_rewake "$root" ''
+  expect_silent_zero "cursor payload" run_rewake "$root" \
+    '{"source":"resume","cursor_version":"2026.08.11","transcript_path":"/x.jsonl"}'
+  expect_silent_zero "pi-code payload" run_rewake "$root" \
+    '{"source":"resume","transcript_path":"/home/u/.pi/agent/sessions/s.jsonl"}'
+  # shellcheck disable=SC2016 # Positional parameters expand inside the child bash.
+  expect_silent_zero "task worker" env FM_TASK_ID=t1 bash -c 'printf %s "$1" | FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE="$2" "$3"' \
+    _ "$payload" "$root" "$REWAKE"
+  rm -f "$root/AGENTS.md"
+  expect_silent_zero "non-primary root" run_rewake "$root" "$payload"
+  pass "resume rewake: exit 2 with the session-start instruction only for a resumed primary with work under way and no live owner"
+}
+
 test_genuine_primary_nudges
 test_gate_env_is_silent
 test_gate_common_dir_is_silent
@@ -1141,6 +1222,8 @@ test_run_gate_and_scope_are_silent
 test_run_creates_missing_state_on_a_fresh_primary
 test_run_reports_a_state_dir_it_cannot_create
 test_run_reports_a_failed_session_start_as_digest_text
+test_run_persists_the_home_for_a_resumed_claude_session
+test_resume_rewake_wakes_only_an_unsupervised_resumed_primary
 test_pi_startup_classifies_cli_continuations
 test_pi_sessionstart_generation_prerequisite
 test_pi_reload_releases_sessionstart_exit_listener

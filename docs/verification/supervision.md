@@ -783,6 +783,38 @@ tests/fm-claude-stop-autoarm.test.sh
 # ok - auto-arm: a paced StopFailure rewake stands down when AFK or a lost need appears during its wait
 ```
 
+### Claude resume rewake
+
+A Claude session resumed in a new process does not run the turn the old process was in, so no `Stop` hook fires and the session waits at its composer.
+Two Claude facts carry the fix, both reproduced live on 2026-12-09 with Claude Code 2.1.340 on Linux, in a tmux server on its own socket, with `--model haiku --settings <probe>/settings.json --dangerously-skip-permissions`.
+
+Command shape:
+
+```sh
+# 1. Start a session whose SessionStart hooks log the payload source and CLAUDE_ENV_FILE.
+tmux -L fmprobe new-session -d -s probe -c <workdir> \
+  "env -u FM_HOME claude --model haiku --settings <probe>/settings.json --dangerously-skip-permissions '<prompt>'"
+# 2. Kill the claude process with SIGKILL, so no Stop or SessionEnd hook runs.
+# 3. Resume it in a new process with no prompt and no FM_HOME.
+tmux -L fmprobe new-session -d -s probe -c <workdir> \
+  "env -u FM_HOME claude --model haiku --settings <probe>/settings2.json --dangerously-skip-permissions --resume <session-id>"
+```
+
+Observed result:
+
+- On both `startup` and `resume`, SessionStart hooks received `CLAUDE_ENV_FILE=/root/.claude/session-env/<session-id>/sessionstart-hook-4.sh`, and a variable a hook appended there was set in later Bash tool commands.
+- A SessionStart hook registered with `"asyncRewake": true` that exited 2 with stderr on `source=resume` started a model turn in the idle resumed session (shown as `Stop hook feedback`), and `Stop` fired after that turn.
+  The wake arrived when the hook exited 6 seconds after the session opened and also when it exited at once.
+- With the tracked `bin/fm-sessionstart-run.sh` and `bin/fm-claude-resume-rewake.sh` registered against a disposable primary home holding one task record and no lock, the resumed session woke on the session-start instruction, and its Bash tool printed `FMH=<disposable home>` for `echo FMH=${FM_HOME:-unset}`, although the process was launched with `env -u FM_HOME`.
+
+Deterministic entry point:
+
+```sh
+tests/fm-sessionstart-nudge.test.sh
+# ok - run wrapper: the verified home is persisted to CLAUDE_ENV_FILE, so a resumed Claude session keeps FM_HOME
+# ok - resume rewake: exit 2 with the session-start instruction only for a resumed primary with work under way and no live owner
+```
+
 ## Supervision host
 
 This pre-flip evidence supports [supervision-host.md](../supervision-host.md)'s Claude engine, away-wake path, and failure direction; its no-file baseline describes the earlier opt-in release, not the current Claude default.

@@ -423,14 +423,17 @@ fi
 # shell - so a finished crew whose endpoint has closed still reports its run-step
 # state (e.g. done) instead of being masked as unknown. Backend-aware
 # (fm_backend_of_meta defaults absent backend= to tmux, the P1 contract): a
-# herdr task is read through fm_backend_capture while tmux uses the shared
-# endpoint-existence predicate.
+# herdr task is read through fm_backend_capture while tmux and rex use the
+# shared endpoint-existence predicate. For rex that predicate also fails a
+# restored block whose agent is gone, so a worker that died with its Rex server
+# reaches the death classification below instead of a busy record it left.
 TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
 pane_readable() {  # <target>
   case "$TASK_BACKEND" in
     tmux) fm_backend_target_exists tmux "$1" ;;
+    rex) fm_backend_target_exists rex "$1" "$EXPECTED_LABEL" ;;
     *) fm_backend_capture "$TASK_BACKEND" "$1" 1 "$EXPECTED_LABEL" >/dev/null 2>&1 ;;
   esac
 }
@@ -1595,7 +1598,8 @@ if ! pane_readable "$BACKEND_TARGET"; then
   #             get answered agent_not_found, or its registration lingers over a
   #             pane whose processes are nothing but shells - issue #4115;
   #             tmux's readable foreground process group is nothing but
-  #             shells), still positive death evidence.
+  #             shells; rex's block is a restored login shell with no harness
+  #             above or below it), still positive death evidence.
   #   alive   - the endpoint and its agent answered and only the heavy
   #             scrollback read failed, so the live state is classified by the
   #             normal flow below instead of being discarded.

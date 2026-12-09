@@ -177,6 +177,7 @@ Naming `rex` in `config/wedge-alarm` adds an opt-in wedge alarm on Firstmate's o
 - Rex is experimental and in beta, and the adapter refuses a CLI or server below API revision 5.
 - A Rex server stop kills every task's agent process.
   A restarted server restores the sessions themselves on the same endpoint and state directory, with each block returning as a fresh login shell preserving its working directory.
+  Endpoint liveness reads such a block as dead once its process view shows no harness, so the session-start digest, crew state, and the watcher report the worker dead instead of trusting the block or the busy record the killed agent left.
   Liveness relaunches the dead agent into the restored session.
   When `config/rex-claude-resume` holds `on`, a Claude worker relaunched as Claude resumes with `claude --resume <session-id>` plus its normal launch line, so it keeps its conversation.
   A relaunch from another harness never resumes, and every relaunch drops the old id from the record.

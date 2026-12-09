@@ -71,6 +71,9 @@ A re-emit (`--reemit`) reprints a compact digest, with bulky sections as pointer
 | `resume`, `reload`, `fork` | Delegate to the nudge wrapper | Prior context is restored, so re-running is redundant when the lock is still ours and an instruction is enough when a new process resumed an old session. |
 | unreadable or unrecognized | Full digest | Taking the helm redundantly is cheap and idempotent; not taking it is the bug this tier exists to fix. |
 
+On Claude, the run wrapper also appends the home it verified to `CLAUDE_ENV_FILE` for every source, so a session resumed in a new process without the `FM_HOME` its first launch exported still runs every Bash tool command with it.
+The nudge alone cannot start a turn in an idle resumed session; [watcher continuity](watcher-continuity.md#claude-resume-rewake) owns the Claude resume rewake that does.
+
 ### Change from the previous nudge matcher
 
 This routing deliberately inverts the previous nudge matcher, which fired on `startup|resume|clear` and excluded `compact`.
