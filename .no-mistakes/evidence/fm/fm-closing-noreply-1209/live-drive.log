@@ -1,0 +1,63 @@
+== 1. misuse: --closing-note without --resolve-key ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hdpB8d
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: --closing-note requires at least one --resolve-key; a closing note closes a keyed item
+  exit=1
+  inbox records for hibit: 0
+== 1b. misuse: --closing-note with explicit backend target ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hdpB8d
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: --resolve-key needs a task selector resolved through this home's metadata; an explicit backend target has no decision ledger here
+  exit=1
+  inbox records for hibit: 0
+== 2. closing note: fm-send.sh hibit --resolve-key old-item --closing-note ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hdpB8d
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in fm-lead:hibit has exited; the steer is durably recorded at /tmp/fm-lab.hdpB8d/state/hibit.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+  exit=0
+  [hibit] corr=ab678e3a23ebaa2a phase=resolved resolved_via=close
+== 3. plain answer: fm-send.sh plain --resolve-key which-host ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hdpB8d
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in fm-lead:plain has exited; the steer is durably recorded at /tmp/fm-lab.hdpB8d/state/plain.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+  exit=0
+  [plain] corr=03d4722ac0acce65 phase=awaiting_report resolved_via=
+== tmux panes received (doorbell only) ==
+  --- pane hibit:
+    bash-5.2#
+  --- pane plain:
+    bash-5.2#
+== 4. leads stay silent; run the missed-report window (busy/idle/busy/idle observations) ==
+  [hibit] corr=ab678e3a23ebaa2a phase=resolved resolved_via=close
+  [plain] corr=03d4722ac0acce65 phase=escalated resolved_via=
+  recovery requests sent: 1
+    recovery plain [fm-from-firstmate]⁣corr=03d4722ac0acce65 REPOST REQUIRED: previous marked request had no correlated parent report. Reply on the parent status channel including corr=03d4722ac0acce65. Original request: use host B
+== 5. status logs after the window ==
+  --- hibit.status:
+    blocked [key=old-item]: waiting on the retired upgrade window
+    resolved [key=old-item] [at=1796840896]: answered: Closing this: the upgrade window was retired, nothing left to do
+  --- plain.status:
+    blocked [key=which-host]: which host should I deploy to?
+    resolved [key=which-host] [at=1796840899]: answered: use host B
+    blocked [key=pending-reply-03d4722ac0acce65] [at=1796840904]: pending-reply-missed: task=plain pending-reply-id=03d4722ac0acce65 request=use host B
+== 6. adversarial: closing note quoting another open request's corr= ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hdpB8d
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in fm-lead:plain has exited; the steer is durably recorded at /tmp/fm-lab.hdpB8d/state/plain.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+  ordinary request exit=0
+  open request corr A=6870030552619b0c phase=awaiting_report
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hdpB8d
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in fm-lead:plain has exited; the steer is durably recorded at /tmp/fm-lab.hdpB8d/state/plain.inbox/003.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+  closing note exit=0
+  after closing note: corr A phase=awaiting_report
+  all plain expectations:
+    03d4722ac0acce65 phase=escalated resolved_via=
+    6870030552619b0c phase=awaiting_report resolved_via=
+    f623b645c7f29acb phase=resolved resolved_via=close
