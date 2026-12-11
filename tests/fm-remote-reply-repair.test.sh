@@ -338,6 +338,32 @@ test_daily_crosscheck_reports_keys_never_seen() {
   pass "the daily cross-check reports open remote keys the parent never saw and closes when they arrive"
 }
 
+test_crosscheck_reports_a_lost_reopening() {
+  local first second line
+  first=$(($(date +%s) - 7200))
+  second=$((first + 60))
+  remote_env "$ADAPTER" crosscheck ios > /dev/null 2>&1 || fail "the baseline cross-check failed"
+  printf '%s\n' "blocked [key=deploy] [at=$first]: waiting on the deploy window" >> "$LOG"
+  read_channel
+  [ "$INGEST_RC" = 0 ] || fail "the first opening did not ingest"
+  printf '%s\n' "resolved [key=deploy] [at=$first]: deployed" >> "$LOG"
+  read_channel
+  [ "$INGEST_RC" = 0 ] || fail "the resolution did not ingest"
+  # The re-opening reaches the remote log but not the parent.
+  printf '%s\n' "blocked [key=deploy] [at=$second]: the deploy failed again" >> "$LOG"
+  remote_env "$ADAPTER" crosscheck ios > "$TMP_ROOT/cc-reopen" 2>&1 \
+    || fail "the cross-check failed: $(cat "$TMP_ROOT/cc-reopen")"
+  line=$(grep -F 'blocked [key=remote-reply-crosscheck-ios]' "$MIRROR" | tail -n 1)
+  assert_contains "$line" 'deploy (blocked)' "the cross-check missed a lost re-opening of a key the parent saw before"
+  assert_contains "$(open_keys)" remote-reply-crosscheck-ios "the lost re-opening opened no finding"
+  read_channel
+  [ "$INGEST_RC" = 0 ] || fail "the re-opening did not ingest"
+  remote_env "$ADAPTER" crosscheck ios > "$TMP_ROOT/cc-reopen2" 2>&1 \
+    || fail "the clean cross-check failed: $(cat "$TMP_ROOT/cc-reopen2")"
+  assert_not_contains "$(open_keys)" remote-reply-crosscheck-ios "the finding stayed open after the re-opening arrived"
+  pass "the cross-check reports a lost re-opening of a key and clears when it arrives"
+}
+
 test_health_runs_a_due_crosscheck() {
   local old
   old=$(($(date +%s) - 7200))
@@ -403,6 +429,7 @@ fm_test_run \
   test_line_past_the_bound_stays_stopped \
   test_stall_raises_and_clears_the_incident \
   test_daily_crosscheck_reports_keys_never_seen \
+  test_crosscheck_reports_a_lost_reopening \
   test_health_runs_a_due_crosscheck \
   test_retirement_closes_open_findings \
   test_watcher_cycle_wakes_on_a_stalled_channel

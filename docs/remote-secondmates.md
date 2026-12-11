@@ -637,7 +637,8 @@ A line longer than the reader's bound cannot be re-synchronised past, so its inc
 The watcher cycle runs `bin/fm-procevent-remote-reply.sh health`.
 A channel with no completed read for ten minutes raises the same incident as a stall, and the next completed read closes it.
 
-Once a day the same health run cross-checks each remote mate: the mate's own `bin/fm-parent-channel-open-keys.sh` lists the keys still open on its parent channel (needs-decision, needs-action, or blocked), and every key the parent stream never carried is reported in one `blocked` line keyed `remote-reply-crosscheck-<id>`.
+Once a day the same health run cross-checks each remote mate: the mate's own `bin/fm-parent-channel-open-keys.sh` lists the keys still open on its parent channel (needs-decision, needs-action, or blocked), and every key whose latest opening the parent stream never carried is reported in one `blocked` line keyed `remote-reply-crosscheck-<id>`.
+A key counts as received when the parent carries its latest opening: a parent line with that key and the same `at=` stamp, or any parent line with that key when the opening has no stamp.
 A later clean cross-check resolves it.
 The remote copy of firstmate must include that command; until it does, the cross-check records one note per failure episode.
 The adapter header owns the thresholds and their overrides.

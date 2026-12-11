@@ -53,8 +53,11 @@
 #
 # CROSS-CHECK. `crosscheck` asks the remote home for the keyed items still open on
 # its own channel (bin/fm-parent-channel-open-keys.sh) and reports, as a `blocked`
-# line keyed remote-reply-crosscheck-<id>, every open key that never appears in
-# the parent's state/<id>.status. A later clean cross-check resolves that line.
+# line keyed remote-reply-crosscheck-<id>, every open key whose latest opening
+# never reached the parent's state/<id>.status. A key counts as received when a
+# parent line carries that key and the at= stamp of its latest remote opening;
+# for an unstamped opening, any parent line carrying the key counts. A later
+# clean cross-check resolves that line.
 # A key opened less than STALL_SECONDS ago may still be in flight and waits for
 # the next check. It runs once every CROSSCHECK_SECONDS per channel, retried
 # after CROSSCHECK_RETRY_SECONDS when the remote home cannot answer, and one
@@ -1443,6 +1446,7 @@ crosscheck_due() { # <id> <now>
 }
 
 crosscheck_launch() { # <id>
+  # Test-only: production never sets FM_REMOTE_REPLY_CROSSCHECK_SYNC.
   if [ "${FM_REMOTE_REPLY_CROSSCHECK_SYNC:-0}" = 1 ]; then
     cmd_crosscheck "$1" >/dev/null 2>&1 || true
     return 0
@@ -1531,11 +1535,24 @@ cmd_crosscheck() {
   seen="$CROSSCHECK_OUT/seen"
   items="$CROSSCHECK_OUT/items"
   missing="$CROSSCHECK_OUT/missing"
-  # A key counts as seen when any parent line carries it, as a [key=<slug>]
-  # token or as the bare key=<slug> form the remote lister also reads.
+  # Each parent line yields "<key><TAB><at stamp or empty>" for every key it
+  # carries, as a [key=<slug>] token or the bare key=<slug> form.
   if [ -f "$status_file" ] && [ ! -L "$status_file" ]; then
-    LC_ALL=C grep -oE '(\[|[[:space:]]|^)key=[A-Za-z0-9._-]+' "$status_file" \
-      | LC_ALL=C sed 's/^.*key=//' | LC_ALL=C sort -u > "$seen" || true
+    LC_ALL=C awk '
+      {
+        head = $0; sub(/:.*/, "", head)
+        at = ""
+        if (match(head, /(\[|[[:space:]])at=[0-9]+/)) {
+          at = substr(head, RSTART, RLENGTH); sub(/^.*at=/, "", at)
+        }
+        rest = $0
+        while (match(rest, /(\[|[[:space:]]|^)key=[A-Za-z0-9._-]+/)) {
+          k = substr(rest, RSTART, RLENGTH); sub(/^.*key=/, "", k)
+          print k "\t" at
+          rest = substr(rest, RSTART + RLENGTH)
+        }
+      }
+    ' "$status_file" | LC_ALL=C sort -u > "$seen" || true
   else
     : > "$seen"
   fi
@@ -1543,10 +1560,11 @@ cmd_crosscheck() {
   # A key opened within the last STALL_SECONDS may still be in flight on a
   # healthy channel; a stalled one raises its own incident.
   LC_ALL=C awk -F '\t' -v now="$now" -v grace="$STALL_SECONDS" '
-    NR == FNR { seen[$0] = 1; next }
+    NR == FNR { any[$1] = 1; if ($2 != "") stamped[$1 SUBSEP $2] = 1; next }
     $1 !~ /^[A-Za-z0-9._-]+$/ { next }
     $3 ~ /^[0-9]+$/ && now - $3 < grace { next }
-    !($1 in seen) { print $1 " (" $2 ")" }
+    $3 ~ /^[0-9]+$/ && !(($1 SUBSEP $3) in stamped) { print $1 " (" $2 ")"; next }
+    $3 !~ /^[0-9]+$/ && !($1 in any) { print $1 " (" $2 ")" }
   ' "$seen" "$items" > "$missing"
   count=$(LC_ALL=C awk 'END { print NR + 0 }' "$missing")
   if [ "$count" -gt 0 ]; then

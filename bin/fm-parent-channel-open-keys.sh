@@ -14,10 +14,13 @@
 # A keyed item is a line whose verb is needs-decision, needs-action, or blocked
 # and whose key is stated with a [key=<slug>] token; a later resolved or
 # captain-held line for that key closes it. Open and close are decided by the
-# shared fold in bin/fm-classify-lib.sh (including its reserved-key rule), with
-# needs-action read as an opening verb. Keyless lines are not keyed items.
-# A line in the form "<this home's id> <verb> key=<slug> [at=<epoch>]: <text>",
-# which some mates write, is read as "<verb> [key=<slug>] [at=<epoch>]: <text>".
+# shared fold in bin/fm-classify-lib.sh (including its reserved-key rule).
+# needs-action is read as an opening verb only for this cross-check; the shared
+# fold does not define it. Keyless lines are not keyed items.
+# A line in the form "<this home's id> <verb> key=<slug> [at=<epoch>]: <text>"
+# is read as "<verb> [key=<slug>] [at=<epoch>]: <text>". Evidence: the real
+# head-gb channel has 58 opening and 142 closing lines in the form
+# "<home id> <verb> key=<slug> at=<epoch>: ...".
 #
 # Output (stdout), at most 1000 items, oldest opening first:
 #   schema=fm-parent-channel-open-keys.v1
@@ -51,15 +54,19 @@ fi
 resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
 held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
 
+ere_escape() { printf '%s' "$1" | LC_ALL=C sed 's/[][\\.^$*+?(){}|]/\\&/g'; }
+
 # One event per transition, folded below: the last event for a key decides
 # whether it is open, and an open key keeps the position of its latest opening.
 emit_events() {
   local line verb trimmed stated epoch named_verb named_key named_head named_text
   local _FM_FOLD_ACTION _FM_FOLD_KEY _FM_FOLD_VERB _FM_FOLD_NOTE
-  local verbs="needs-decision|needs-action|blocked|$resolve|$held" id_pattern=${HOME_ID//./\\.}
+  local verbs id_pattern
+  verbs="needs-decision|needs-action|blocked|$(ere_escape "$resolve")|$(ere_escape "$held")"
+  id_pattern=$(ere_escape "$HOME_ID")
   [ -f "$CHANNEL" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
-    if [[ $line =~ ^[[:space:]]*"$HOME_ID"[[:space:]]+(needs-decision|needs-action|blocked|resolved|captain-held)[[:space:]]+key=([A-Za-z0-9._-]+)([^:]*):(.*)$ ]]; then
+    if [[ $line =~ ^[[:space:]]*"$HOME_ID"[[:space:]]+(needs-decision|needs-action|blocked|"$resolve"|"$held")[[:space:]]+key=([A-Za-z0-9._-]+)([^:]*):(.*)$ ]]; then
       named_verb=${BASH_REMATCH[1]}
       named_key=${BASH_REMATCH[2]}
       named_head=${BASH_REMATCH[3]}
