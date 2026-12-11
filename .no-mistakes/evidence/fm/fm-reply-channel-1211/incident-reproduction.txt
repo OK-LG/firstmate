@@ -1,0 +1,52 @@
+
+=== 1. Remote mate writes 3 old lines (one with report= pointer); parent reads them
+read rc=0 ingest rc=0 cursor=130/130 bytes
+
+=== parent mirror state/ios.status:
+done [at=1732400000]: nightly report report=data/remote-secondmates/ios/data/reports/r1.md
+working [at=1732400001]: step two
+done [at=1732400002]: step three
+
+=== 2. Remote side rewrites an OLD line's prefix bytes (report path) and appends 30 replies (the 10 Dec shape)
+read rc=0 ingest rc=4 (4 = repaired break, re-arm)
+status=continuity-broken
+reason=prefix-changed
+cursor moved back to 0 (last unchanged prefix)
+
+=== incident line in parent mirror:
+blocked [key=remote-reply-continuity-ios] [at=1796997086]: remote reply continuity broke for ios (prefix-changed) at offset 130 prefix 109b46228a3c retirements 0; re-synchronising by content
+
+=== 3. Next read re-delivers by content
+read rc=0 ingest rc=0 cursor=1549/1549
+replies 01..30 present exactly once:      30 1
+old unchanged lines duplicated? step two count=1 step three count=1
+
+=== incident lines after repair:
+blocked [key=remote-reply-continuity-ios] [at=1796997086]: remote reply continuity broke for ios (prefix-changed) at offset 130 prefix 109b46228a3c retirements 0; re-synchronising by content
+resolved [key=remote-reply-continuity-ios] [at=1796997093]: remote reply channel for ios delivers again: re-synchronised by content after its remote log changed (prefix-changed); resumed at offset 0 (was 130), re-sent 1 changed line(s), skipped 2 already-delivered line(s), delivered 30 new line(s)
+open decisions: []
+
+=== 4. Adversarial: operator puts the known-broken cursor back and re-arms (the 10 Dec 17:56Z mistake)
+cursor reset to broken offset 130
+arm with remote unreachable: rc=1: error: the reply cursor for ios is known broken and could not be re-synchronised; it was not re-armed
+arm with remote reachable: rc=0 cursor now 1549 (broken was 130)
+
+=== 5. Stall alarm: no completed read for > STALL_SECONDS
+blocked [key=remote-reply-continuity-ios] [at=1796997103]: remote reply channel for ios stalled: no completed read for 0 min (last: 2026-12-11T13:51Z); replies from ios are not reaching this home
+open decisions: [remote-reply-continuity-ios ]
+resolved [key=remote-reply-continuity-ios] [at=1796997105]: remote reply channel for ios delivers again
+
+=== 6. Daily cross-check: remote opens a key whose line the parent never gets
+crosscheck: ios missing=1
+blocked [key=remote-reply-crosscheck-ios] [at=1796997108]: daily cross-check found 1 open key(s) on ios's reply channel that never reached this home: deploy (needs-decision); read them on the remote home
+
+=== parent receives it; next cross-check
+crosscheck: ios missing=0
+blocked [key=remote-reply-crosscheck-ios] [at=1796997108]: daily cross-check found 1 open key(s) on ios's reply channel that never reached this home: deploy (needs-decision); read them on the remote home
+resolved [key=remote-reply-crosscheck-ios] [at=1796997113]: daily cross-check found every open key on ios's reply channel in this home
+
+=== 7. Lost re-opening: resolve deploy, then reopen with new stamp; parent never receives
+crosscheck: ios missing=1
+blocked [key=remote-reply-crosscheck-ios] [at=1796997118]: daily cross-check found 1 open key(s) on ios's reply channel that never reached this home: deploy (needs-decision); read them on the remote home
+crosscheck: ios missing=0
+resolved [key=remote-reply-crosscheck-ios] [at=1796997124]: daily cross-check found every open key on ios's reply channel in this home

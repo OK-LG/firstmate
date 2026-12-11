@@ -1,0 +1,17 @@
+1..11
+ok - a trailing in-place edit re-synchronises by content: nothing skipped, nothing twice, the changed line marked re-sent
+ok - a same-size edit in the middle of the log re-sends only the changed line
+ok - an unreachable remote during re-sync keeps the broken cursor and the retry completes once
+ok - a re-arm never registers a cursor the reader reported broken
+ok - an over-long line stops the channel with an open incident until the log is readable again
+ok - a stalled channel opens one incident at once and a completed read closes it
+ok - the daily cross-check reports open remote keys the parent never saw and closes when they arrive
+ok - the cross-check reports a lost re-opening of a key and clears when it arrives
+ok - the watcher's health check runs the cross-check when it is due
+ok - retirement closes open channel findings
+ok - the watcher cycle raises the stall incident and wakes on it
+FM_TEST_COMPLETE
+
+real	1m41.905s
+user	0m14.653s
+sys	0m42.393s
