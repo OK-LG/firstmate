@@ -778,30 +778,42 @@ pass "a failed pointer extraction never commits a partial delta"
 # or partial content behind and advance the cursor past status bytes nobody
 # ever received. The delta stays uncommitted and applies in full once the
 # stream is writable again.
-printf '# write-failure probe\n' > "$REMOTE/data/reply/writefail.md"
-GEN=$((GEN + 1))
-stop_reply_listener || fail "the reply listener did not stop before the unwritable-stream capture"
-printf 'done [key=write-failure]: probe report=data/reply/writefail.md\n' \
-  >> "$REMOTE/state/parent-replies.status"
-writefail_cursor_before=$(cat "$PARENT/state/remote-replies/ios.cursor")
-cp "$PARENT/state/ios.status" "$TMP_ROOT/ios-status-before-writefail"
-chmod 444 "$PARENT/state/ios.status"
-remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 || true
-RESULT_WRITEFAIL="$PARENT/state/procevent-inbox/$SID.$GEN.result"
-assert_present "$RESULT_WRITEFAIL" "the unwritable-stream delta was not captured"
-assert_absent "$PARENT/state/procevent-inbox/$SID.$GEN.handled" \
-  "a capture whose mirror write failed was acknowledged anyway"
-[ "$(cat "$PARENT/state/remote-replies/ios.cursor")" = "$writefail_cursor_before" ] \
-  || fail "a failed mirror write advanced the cursor past dropped status content"
-chmod 644 "$PARENT/state/ios.status"
-cmp -s "$TMP_ROOT/ios-status-before-writefail" "$PARENT/state/ios.status" \
-  || fail "a failed mirror write left partial or blank content on the parent stream"
-remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_WRITEFAIL" >/dev/null \
-  || fail "the delta did not apply once the parent stream was writable again"
-assert_grep 'report=data/remote-secondmates/ios/data/reply/writefail.md' "$PARENT/state/ios.status" \
-  "the recovered delta did not mirror its rewritten pointer"
-mirrored_cursor_is_current "the recovered delta did not advance the cursor"
-pass "a failed mirror write never drops status content or advances the cursor"
+# The case needs a status file this user cannot write. A user that can write a
+# mode-444 file (root, or a process with CAP_DAC_OVERRIDE) cannot simulate that,
+# so there the case is skipped with its reason instead of hanging on a listener
+# that never sees the write fail.
+WRITEFAIL_PROBE="$TMP_ROOT/writefail-probe"
+: > "$WRITEFAIL_PROBE"
+chmod 444 "$WRITEFAIL_PROBE"
+if { printf x >> "$WRITEFAIL_PROBE"; } 2>/dev/null; then
+  printf 'skip: a failed mirror write never drops status content or advances the cursor - this user can write a read-only file, so an unwritable status stream cannot be simulated\n'
+else
+  printf '# write-failure probe\n' > "$REMOTE/data/reply/writefail.md"
+  GEN=$((GEN + 1))
+  stop_reply_listener || fail "the reply listener did not stop before the unwritable-stream capture"
+  printf 'done [key=write-failure]: probe report=data/reply/writefail.md\n' \
+    >> "$REMOTE/state/parent-replies.status"
+  writefail_cursor_before=$(cat "$PARENT/state/remote-replies/ios.cursor")
+  cp "$PARENT/state/ios.status" "$TMP_ROOT/ios-status-before-writefail"
+  chmod 444 "$PARENT/state/ios.status"
+  remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 || true
+  RESULT_WRITEFAIL="$PARENT/state/procevent-inbox/$SID.$GEN.result"
+  assert_present "$RESULT_WRITEFAIL" "the unwritable-stream delta was not captured"
+  assert_absent "$PARENT/state/procevent-inbox/$SID.$GEN.handled" \
+    "a capture whose mirror write failed was acknowledged anyway"
+  [ "$(cat "$PARENT/state/remote-replies/ios.cursor")" = "$writefail_cursor_before" ] \
+    || fail "a failed mirror write advanced the cursor past dropped status content"
+  chmod 644 "$PARENT/state/ios.status"
+  cmp -s "$TMP_ROOT/ios-status-before-writefail" "$PARENT/state/ios.status" \
+    || fail "a failed mirror write left partial or blank content on the parent stream"
+  remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_WRITEFAIL" >/dev/null \
+    || fail "the delta did not apply once the parent stream was writable again"
+  assert_grep 'report=data/remote-secondmates/ios/data/reply/writefail.md' "$PARENT/state/ios.status" \
+    "the recovered delta did not mirror its rewritten pointer"
+  mirrored_cursor_is_current "the recovered delta did not advance the cursor"
+  pass "a failed mirror write never drops status content or advances the cursor"
+fi
+rm -f "$WRITEFAIL_PROBE"
 
 # The whole-log recapture re-fetches every document the log offers, one remote
 # job at a time, so it needs far more than one await_reply_result budget on a
