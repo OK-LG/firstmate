@@ -3364,7 +3364,7 @@ FM_HARNESS_LIVENESS_DRIFT=1 bin/fm-test-run.sh tests/fm-harness-liveness-drift-l
 
 ## Explicit PR-follow outcome display
 
-Verified on 2026-11-21 with Pi 1.5.2 and Claude Code 2.1.330 on Linux.
+Verified on 2026-12-11 with Pi 1.9.1 and Claude Code 2.1.345 on Linux.
 [Explicit PR follows](../configuration.md#explicit-pr-follows-configpr-follow) owns the opt-in setup and supported presentation boundary.
 The guard opens real terminal sessions and substitutes only forge reads.
 It submits no prompt and changes no real PR.
@@ -3378,12 +3378,14 @@ bash bin/fm-test-run.sh tests/fm-pr-follow-live-e2e.test.sh
 ```
 
 ```text
-ok - pi 1.5.2: three taskless forge changes produced three visible lines, no primary turn or wake
+ok - pi 1.9.1: three taskless forge changes produced three visible lines, no primary turn or wake
 skip: pi-signed is not installed for the live PR-follow proof
-ok - claude 2.1.330 (Claude Code): three taskless forge changes produced three visible lines, no primary turn or wake
+ok - claude 2.1.345 (Claude Code): three taskless forge changes produced three visible lines, no primary turn or wake
 ```
 
 Pi-signed was not separately exercised in this run.
+Pi 1.9.1 plays a one-time full-screen Radius intro in an agent directory whose settings lack `radiusIntroShown: true`, and it covers the transcript until a key dismisses it.
+The guard's fresh agent directory marks the intro seen, as an operator's directory is after its first 1.9.1 start; without that mark the guard fails with `pi 1.9.1 did not show MERGED without a prompt`.
 Other primaries are outside this feature's supported presentation boundary, rather than silently using model-mediated notification.
 
 ## Pi supervision branch
@@ -3576,6 +3578,16 @@ It names the installed version and the floor rather than degrading quietly, and 
 The same guard against the pre-change extension in the same lab measured a 676.9 ms worst keystroke echo while delivering two outcomes and a 295.3 ms worst echo with nothing to deliver, against a 49.2 ms extension-free floor, and failed as designed.
 Measured through the same real `fm_branch_report` tool and real `bin/` scripts with a 1 ms interval timer, the largest single block of the JavaScript thread fell from 273 ms to 2.0 ms for a routine outcome, from 286 ms to 2.0 ms for a captain outcome, and from 134 ms to 1.9 ms for main's acknowledgement, against a 1.3-2.2 ms idle-loop floor.
 Those absolute figures are specific to this host and Pi version; the guards assert the relationship (delivery must stay in the class of the same machine's own floor) rather than a remembered millisecond number.
+
+On 2026-12-11 the guard passed on Linux against Pi 1.9.1 and 1.9.0 with an empty agent directory, matching the CI runner:
+
+```text
+pi 1.9.1 keystroke echo, worst observed: floor 30.5 ms, extension idle 27.0 ms, extension delivering 25.9 ms
+ok - supervision outcome delivery keeps the real Pi 1.9.1 TUI echoing keystrokes at its unloaded floor
+```
+
+Pi 1.9.1 plays a one-time full-screen Radius intro that swallows keystrokes until dismissed, then records `radiusIntroShown` in the agent directory's settings.
+The lab project's trusted `.pi/settings.json` marks the intro seen, so the floor arm stays measurable and Pi writes nothing to the operator's settings; without it the floor arm fails with `the keystroke probe failed in the floor arm against Pi 1.9.1`.
 
 ### 2026-09-18 away posture parks main
 

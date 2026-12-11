@@ -40,6 +40,10 @@ fm_git_init_commit "$PROJECT"
 cp "$ROOT/.pi/extensions/lib/fm-calm-pending-operational-layout.ts" "$PROJECT/.pi/extensions/lib/"
 cp "$ROOT/.pi/extensions/lib/fm-calm-visibility.ts" "$PROJECT/.pi/extensions/lib/"
 cp "$ROOT/.pi/extensions/lib/fm-operational-input.ts" "$PROJECT/.pi/extensions/lib/"
+# Pi 1.9.1 plays a one-time full-screen Radius intro in any agent directory whose
+# settings lack radiusIntroShown; it swallows the probe command and opens Radius
+# sign-in. Mark it seen, as an operator's directory is after first use.
+printf '{"radiusIntroShown": true}\n' > "$TMP_ROOT/agent/settings.json"
 
 cat >"$PROJECT/queue-retention-probe.ts" <<'TS'
 import { writeFileSync } from "node:fs";

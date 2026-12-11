@@ -54,6 +54,12 @@ for lib in fm-async-exec fm-branch-dispatch fm-branch-model-picker fm-calm-visib
   cp "$ROOT/.pi/extensions/lib/$lib.ts" "$PROJECT/.pi/extensions/lib/$lib.ts"
 done
 
+# Pi 1.9.1 plays a one-time full-screen Radius intro that swallows keystrokes
+# until dismissed, then records radiusIntroShown in the agent directory's
+# settings. Marking it seen in this trusted lab project keeps the first arm
+# measurable and keeps Pi from writing the operator's settings.
+printf '{"radiusIntroShown": true}\n' > "$PROJECT/.pi/settings.json"
+
 EXT="$PROJECT/.pi/extensions/fm-branch-supervision.ts"
 OUTCOME_SCRIPT="$ROOT/bin/fm-branch-outcome.sh"
 
