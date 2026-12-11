@@ -88,6 +88,10 @@ for harness in pi pi-signed claude; do
     printf '%s\n' "$session" > "$home/state/.lock-session"
     command="exec env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CONFIG_DIR CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude --session-id '$session' --setting-sources project --strict-mcp-config --mcp-config '{\"mcpServers\":{}}' --plugin-dir '$home/calm' --debug-file '$home/debug.log'"
   else
+    # Pi 1.9.1 plays a one-time full-screen Radius intro in any agent directory
+    # whose settings lack radiusIntroShown; it covers the transcript until a key
+    # dismisses it. Mark it seen, as an operator's directory is after first use.
+    printf '{"radiusIntroShown": true}\n' > "$home/agent/settings.json"
     command="exec env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID PI_CODING_AGENT_DIR='$home/agent' $harness --offline --no-extensions --no-mcp --no-skills --no-prompt-templates --no-context-files --no-themes --session-dir '$home/sessions' -e '$TMP_ROOT/fixture.ts' -e '$ROOT/.pi/extensions/fm-branch-supervision.ts'"
   fi
   tmux -L "$SOCKET" new-session -d -s subject -x 220 -y 55 -c "$home/project" \
