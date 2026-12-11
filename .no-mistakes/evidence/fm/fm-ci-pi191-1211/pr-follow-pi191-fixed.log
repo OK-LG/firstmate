@@ -1,0 +1,14 @@
+FM_TEST_BEGIN 2026-12-11T20:12:38Z tests/fm-pr-follow-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+ ⚓ MERGED: https://github.com/example/project/pull/1
+ ⚓ CLOSED: https://github.com/example/project/pull/2
+ ⚓ Checks test: FAILURE on bbbbbbb: https://github.com/example/project/pull/3
+ok - pi 1.9.1: three taskless forge changes produced three visible lines, no primary turn or wake
+skip: pi-signed is not installed for the live PR-follow proof
+∷ fm: ⚓ MERGED: https://github.com/example/project/pull/1
+∷ fm: ⚓ CLOSED: https://github.com/example/project/pull/2
+∷ fm: ⚓ Checks test: FAILURE on bbbbbbb: https://github.com/example/project/pull/3
+ok - claude 2.1.346 (Claude Code): three taskless forge changes produced three visible lines, no primary turn or wake
+FM_TEST_END 2026-12-11T20:13:03Z tests/fm-pr-follow-live-e2e.test.sh exit=0 duration_ms=24861 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=24962
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=24861 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-pr-follow-live-e2e.test.sh duration_ms=24861

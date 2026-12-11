@@ -1,0 +1,53 @@
+ERROR marker a0 never echoed
+
+ ▀▀█  v1.9.1
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+
+ Warning: tmux extended-keys is off. Modified Enter keys may not work. Add `set -g extended-keys on` to ~/.tmux.conf and restart tmux.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Select authentication method for Radius:
+
+ → Sign in with an account
+   Sign in with an API key
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/tmp/fm-pi-branch-responsiveness.4LhTYY/lab/project
+0.0%/262k (auto)                                                                                                                                                      moonshotai/kimi-k2.7-code • medium
+not ok - the keystroke probe failed in the floor arm against Pi 1.9.1
+not ok - the responsiveness probe produced no measurement against Pi 1.9.1
