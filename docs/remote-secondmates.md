@@ -618,14 +618,30 @@ The [process-to-event operating contract](configuration.md#process-to-event-sour
 
 ### Source log continuity
 
-The source log is never truncated or consumed.
-A shortened or changed prefix stops the relay and surfaces a continuity failure instead of silently resetting the cursor.
+The source log is append-only: the parent never truncates or consumes it, and the charter forbids the mate to edit a line already written there.
+A correction is a new line.
 
-The failure appends one `blocked` line to the parent status stream, which opens a decision.
-The line records the reason, the reader position (the cursor offset and the first 12 characters of the prefix hash), and the retirement count (how many times the route has been retired).
-Reading the same break again, with the cursor where it was and the count unchanged, appends nothing.
-A later break at a different reader position, or after another retirement, appends a new `blocked` line and opens the decision again.
-A line written before that position was recorded does not match, so the next break appends the new line once.
+When the remote log changes under the cursor anyway (a shortened, replaced, missing, or rewritten prefix), the parent repairs the channel by content instead of silently resetting the cursor:
+
+- It raises the channel incident at once: a `blocked` line keyed `remote-reply-continuity-<id>` in the parent status stream, which opens a decision.
+  The line records the reason, the reader position (the cursor offset and the first 12 characters of the prefix hash), and the retirement count (how many times the route has been retired).
+- It moves the cursor back to the newest recorded position whose prefix is still unchanged on the remote, which it finds with zero-wait reads, and listens again from there.
+- The re-read skips every line the parent already delivered and delivers each other line once.
+  A line whose stamped head (the text before its first colon, with its `at=` time) matches a delivered line is delivered marked as re-sent.
+- When the re-read reaches the old break position or the end of the log, a `resolved` line for the same key closes the incident and states what the re-read did.
+
+A cursor the reader reported broken is recorded, and re-arming never listens from it again.
+If the remote cannot answer during the repair, the broken cursor stays in place and the capture stays unhandled for a retry.
+A line longer than the reader's bound cannot be re-synchronised past, so its incident stays open and the channel stays stopped until firstmate acts.
+
+The watcher cycle runs `bin/fm-procevent-remote-reply.sh health`.
+A channel with no completed read for ten minutes raises the same incident as a stall, and the next completed read closes it.
+
+Once a day the same health run cross-checks each remote mate: the mate's own `bin/fm-parent-channel-open-keys.sh` lists the keys still open on its parent channel (needs-decision, needs-action, or blocked), and every key whose latest opening the parent stream never carried is reported in one `blocked` line keyed `remote-reply-crosscheck-<id>`.
+A key counts as received when the parent carries its latest opening: a parent line with that key and the same `at=` stamp, or any parent line with that key when the opening has no stamp.
+A later clean cross-check resolves it.
+The remote copy of firstmate must include that command; until it does, the cross-check records one note per failure episode.
+The adapter header owns the thresholds and their overrides.
 
 ### SSH exit 255 and unavailable homes
 
@@ -756,6 +772,7 @@ bin/fm-test-run.sh tests/fm-remote-herdr-identity.test.sh
 bin/fm-test-run.sh tests/fm-project-origin.test.sh
 bin/fm-test-run.sh tests/fm-secondmate-sync.test.sh
 bin/fm-test-run.sh tests/fm-remote-reply.test.sh
+bin/fm-test-run.sh tests/fm-remote-reply-repair.test.sh
 bin/fm-test-run.sh tests/fm-remote-backlog-handoff.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-lifecycle-e2e.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-omp.test.sh
