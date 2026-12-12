@@ -4587,6 +4587,13 @@ while :; do
   if [ -d "$STATE/procevent" ]; then
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" reconcile >/dev/null 2>&1 || true
     watcher_checkpoint
+    # Remote reply channels: a stalled channel opens its incident line in the
+    # mate's status stream (the signal scan below wakes on it), and a due daily
+    # cross-check starts detached (bin/fm-procevent-remote-reply.sh header).
+    if [ -d "$STATE/remote-replies" ]; then
+      FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent-remote-reply.sh" health >/dev/null 2>&1 || true
+      watcher_checkpoint
+    fi
   fi
   # Then deliver any queued-but-unsurfaced result, including one a runner
   # published while this watcher was between cycles.

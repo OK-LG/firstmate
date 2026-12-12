@@ -43,6 +43,10 @@
 # Line syntax and retry equivalence are owned by fm-classify-lib.sh.
 # An existing destination must be a regular, non-symlinked file; a missing one
 # is created with its directory.
+# The channel is append-only: every publisher here only appends, and the
+# charter (bin/fm-brief.sh) forbids the mate to edit a line already written.
+# When a remote channel is rewritten anyway, the parent's reply adapter
+# re-synchronises by content (bin/fm-procevent-remote-reply.sh).
 #
 # Return codes, shared by every entry point that resolves the channel:
 #   0  resolved, or appended / already present

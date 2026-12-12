@@ -778,30 +778,42 @@ pass "a failed pointer extraction never commits a partial delta"
 # or partial content behind and advance the cursor past status bytes nobody
 # ever received. The delta stays uncommitted and applies in full once the
 # stream is writable again.
-printf '# write-failure probe\n' > "$REMOTE/data/reply/writefail.md"
-GEN=$((GEN + 1))
-stop_reply_listener || fail "the reply listener did not stop before the unwritable-stream capture"
-printf 'done [key=write-failure]: probe report=data/reply/writefail.md\n' \
-  >> "$REMOTE/state/parent-replies.status"
-writefail_cursor_before=$(cat "$PARENT/state/remote-replies/ios.cursor")
-cp "$PARENT/state/ios.status" "$TMP_ROOT/ios-status-before-writefail"
-chmod 444 "$PARENT/state/ios.status"
-remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 || true
-RESULT_WRITEFAIL="$PARENT/state/procevent-inbox/$SID.$GEN.result"
-assert_present "$RESULT_WRITEFAIL" "the unwritable-stream delta was not captured"
-assert_absent "$PARENT/state/procevent-inbox/$SID.$GEN.handled" \
-  "a capture whose mirror write failed was acknowledged anyway"
-[ "$(cat "$PARENT/state/remote-replies/ios.cursor")" = "$writefail_cursor_before" ] \
-  || fail "a failed mirror write advanced the cursor past dropped status content"
-chmod 644 "$PARENT/state/ios.status"
-cmp -s "$TMP_ROOT/ios-status-before-writefail" "$PARENT/state/ios.status" \
-  || fail "a failed mirror write left partial or blank content on the parent stream"
-remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_WRITEFAIL" >/dev/null \
-  || fail "the delta did not apply once the parent stream was writable again"
-assert_grep 'report=data/remote-secondmates/ios/data/reply/writefail.md' "$PARENT/state/ios.status" \
-  "the recovered delta did not mirror its rewritten pointer"
-mirrored_cursor_is_current "the recovered delta did not advance the cursor"
-pass "a failed mirror write never drops status content or advances the cursor"
+# The case needs a status file this user cannot write. A user that can write a
+# mode-444 file (root, or a process with CAP_DAC_OVERRIDE) cannot simulate that,
+# so there the case is skipped with its reason instead of hanging on a listener
+# that never sees the write fail.
+WRITEFAIL_PROBE="$TMP_ROOT/writefail-probe"
+: > "$WRITEFAIL_PROBE"
+chmod 444 "$WRITEFAIL_PROBE"
+if { printf x >> "$WRITEFAIL_PROBE"; } 2>/dev/null; then
+  printf 'skip: a failed mirror write never drops status content or advances the cursor - this user can write a read-only file, so an unwritable status stream cannot be simulated\n'
+else
+  printf '# write-failure probe\n' > "$REMOTE/data/reply/writefail.md"
+  GEN=$((GEN + 1))
+  stop_reply_listener || fail "the reply listener did not stop before the unwritable-stream capture"
+  printf 'done [key=write-failure]: probe report=data/reply/writefail.md\n' \
+    >> "$REMOTE/state/parent-replies.status"
+  writefail_cursor_before=$(cat "$PARENT/state/remote-replies/ios.cursor")
+  cp "$PARENT/state/ios.status" "$TMP_ROOT/ios-status-before-writefail"
+  chmod 444 "$PARENT/state/ios.status"
+  remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 || true
+  RESULT_WRITEFAIL="$PARENT/state/procevent-inbox/$SID.$GEN.result"
+  assert_present "$RESULT_WRITEFAIL" "the unwritable-stream delta was not captured"
+  assert_absent "$PARENT/state/procevent-inbox/$SID.$GEN.handled" \
+    "a capture whose mirror write failed was acknowledged anyway"
+  [ "$(cat "$PARENT/state/remote-replies/ios.cursor")" = "$writefail_cursor_before" ] \
+    || fail "a failed mirror write advanced the cursor past dropped status content"
+  chmod 644 "$PARENT/state/ios.status"
+  cmp -s "$TMP_ROOT/ios-status-before-writefail" "$PARENT/state/ios.status" \
+    || fail "a failed mirror write left partial or blank content on the parent stream"
+  remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_WRITEFAIL" >/dev/null \
+    || fail "the delta did not apply once the parent stream was writable again"
+  assert_grep 'report=data/remote-secondmates/ios/data/reply/writefail.md' "$PARENT/state/ios.status" \
+    "the recovered delta did not mirror its rewritten pointer"
+  mirrored_cursor_is_current "the recovered delta did not advance the cursor"
+  pass "a failed mirror write never drops status content or advances the cursor"
+fi
+rm -f "$WRITEFAIL_PROBE"
 
 # The whole-log recapture re-fetches every document the log offers, one remote
 # job at a time, so it needs far more than one await_reply_result budget on a
@@ -1147,67 +1159,71 @@ assert_grep "offset=$replay_offset" "$PARENT/state/remote-replies/ios.cursor" \
   "the recapture did not rebuild the lost cursor"
 pass "a cursor-loss whole-log recapture is acknowledged quietly with no duplicate wake"
 
-# The adapter re-armed at the committed cursor. Truncation is detected from the
-# next blocking source and escalated once; it is never silently treated as a new
-# log or re-armed past the break.
+# A truncated remote log is repaired by content through the real listener. The
+# break raises the channel incident at once, the cursor moves back to the last
+# prefix that is still unchanged (here the log start, because every byte
+# changed), the source is re-armed, and the re-read delivers the replacement
+# line exactly once. tests/fm-remote-reply-repair.test.sh owns the detailed
+# repair, incident, and cross-check cases.
 stop_reply_listener || fail "the reply listener did not stop before the continuity break"
+broken_offset=$(sed -n 's/^offset=//p' "$PARENT/state/remote-replies/ios.cursor")
+broken_hash=$(sed -n 's/^prefix_sha256=//p' "$PARENT/state/remote-replies/ios.cursor" | tr 'A-F' 'a-f')
+broken_prefix=$(printf '%.12s' "$broken_hash")
 printf 'failed [corr=fedcba9876543210]: source was replaced\n' > "$REMOTE/state/parent-replies.status"
 GEN=$((GEN + 1))
-remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" > "$TMP_ROOT/start-two.out" 2>&1 &
-RUNNER=$!
-wait "$RUNNER" || fail "continuity break was not captured as a structured result"
-RESULT_TWELVE=$(find "$PARENT/state/procevent-inbox" -name "$SID.$GEN.result" -print -quit)
-[ -n "$RESULT_TWELVE" ] || fail "continuity break produced no durable result"
+BREAK_GEN=$GEN
+RESULT_TWELVE="$PARENT/state/procevent-inbox/$SID.$BREAK_GEN.result"
+await_reply_result "$RESULT_TWELVE" || fail "the continuity break was not captured and handled"
 [ "$(remote_env "$ADAPTER" classify "$RESULT_TWELVE")" = continuity-broken ] \
   || fail "truncated source was not classified as a continuity break"
-set +e
-remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_TWELVE" > "$TMP_ROOT/handle-nine.out" 2>&1
-handle_rc=$?
-set -e
-[ "$handle_rc" -eq 3 ] || fail "continuity handling returned an unexpected status: $handle_rc"
-assert_grep 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status" "continuity break did not escalate"
-assert_absent "$PARENT/state/procevent/$SID.source" "continuity break was re-armed without an operator rebase"
-remote_env "$ADAPTER" ingest ios "$RESULT_TWELVE" >/dev/null 2>&1 || true
 [ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 1 ] \
-  || fail "continuity replay duplicated the escalation"
-first_offset=$(sed -n 's/^offset=//p' "$PARENT/state/remote-replies/ios.cursor")
-first_hash=$(sed -n 's/^prefix_sha256=//p' "$PARENT/state/remote-replies/ios.cursor" | tr 'A-F' 'a-f')
-first_prefix=$(printf '%.12s' "$first_hash")
-assert_grep "at offset ${first_offset} prefix ${first_prefix} retirements 0" "$PARENT/state/ios.status" \
-  "continuity break did not record the reader position"
-assert_no_grep "prefix ${first_hash}" "$PARENT/state/ios.status" \
-  "continuity break recorded the full prefix hash"
+  || fail "the continuity break did not raise exactly one incident"
+assert_grep "at offset ${broken_offset} prefix ${broken_prefix} retirements 0; re-synchronising by content" \
+  "$PARENT/state/ios.status" "the incident did not record the broken reader position"
+assert_no_grep "prefix ${broken_hash}" "$PARENT/state/ios.status" "the incident recorded the full prefix hash"
 assert_absent "$PARENT/state/remote-replies/ios.retirements" \
   "a route that has never been retired gained a retirement count"
 status_line_at_epoch "$(grep -F 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" >/dev/null \
-  || fail "new continuity escalation has unknown emission time"
+  || fail "the incident has unknown emission time"
+GEN=$((GEN + 1))
+await_reply_result "$PARENT/state/procevent-inbox/$SID.$GEN.result" \
+  || fail "the repaired route was not re-read from the last unchanged prefix"
+[ "$(grep -cF 'failed [corr=fedcba9876543210]: source was replaced' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "the replacement line was not delivered exactly once"
+# The re-read stopped short of the broken offset, so the next quiet window,
+# which reads to the end of the log, completes the repair.
+stop_reply_listener || fail "the reply listener did not stop before the quiet window"
+quiet_rc=0
+FM_REMOTE_REPLY_WAIT_SECONDS=1 remote_env "$ADAPTER" source ios >/dev/null 2>&1 || quiet_rc=$?
+[ "$quiet_rc" -eq 75 ] || fail "the quiet window after the repair exited with an unexpected status: $quiet_rc"
+[ "$(grep -cF 'resolved [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "the completed repair did not close the incident once"
+assert_grep 're-sent 0 changed line(s), skipped 0 already-delivered line(s), delivered 1 new line(s)' \
+  "$PARENT/state/ios.status" "the closing line does not report the re-read"
+assert_not_contains "$(status_open_decisions "$PARENT/state/ios.status")" remote-reply-continuity-ios \
+  "the incident stayed open after the channel delivered again"
 if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-  printf '\nNew continuity escalation after ingest retry:\n'
-  grep -F 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status"
+  printf '\nIncident and repair lines:\n'
+  grep -F 'remote-reply-continuity-ios' "$PARENT/state/ios.status"
 fi
-pass "truncation is detected, escalated once, and not silently rebased"
+pass "a truncated remote log raises the incident, re-synchronises by content, and closes when it delivers"
 
-# The break does not advance the cursor, so a later read of the unchanged
-# remote log reports the same break. An operator resolve in between must not
-# make that repeat look like a new break.
-printf '%s\n' 'resolved [key=remote-reply-continuity-ios]: operator accepted the break' \
-  >> "$PARENT/state/ios.status"
-[ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-  || fail "operator resolve left the continuity decision open"
-rm -f "$PARENT/state/procevent-inbox/$SID.$GEN.handled"
-set +e
-remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_TWELVE" > "$TMP_ROOT/handle-resolved.out" 2>&1
-handle_rc=$?
-set -e
-[ "$handle_rc" -eq 3 ] || fail "repeated continuity handling returned an unexpected status: $handle_rc"
-remote_env "$ADAPTER" ingest ios "$RESULT_TWELVE" >/dev/null 2>&1 || true
+# A replay of the repaired break changes nothing: the broken cursor is
+# recorded, so the capture only re-arms, and the incident is not raised again.
+replay_rc=0
+remote_env "$ADAPTER" ingest ios "$RESULT_TWELVE" >/dev/null 2>&1 || replay_rc=$?
+[ "$replay_rc" -eq 4 ] || fail "a replayed repaired break returned an unexpected status: $replay_rc"
+rm -f "$PARENT/state/procevent-inbox/$SID.$BREAK_GEN.handled"
+remote_env "$ADAPTER" handle ios "$BREAK_GEN" "$RESULT_TWELVE" >/dev/null 2>&1 \
+  || fail "re-handling the repaired break after a lost acknowledgement failed"
 [ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 1 ] \
-  || fail "a repeated continuity break appended again after the operator resolve"
-[ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-  || fail "a repeated continuity break reopened the decision the operator resolved"
-pass "a repeated continuity break after an operator resolve appends nothing"
+  || fail "a replayed break raised the incident again"
+[ "$(grep -cF 'failed [corr=fedcba9876543210]: source was replaced' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "a replayed break delivered the replacement line again"
+assert_present "$PARENT/state/procevent/$SID.source" "re-handling the repaired break left the route unarmed"
+pass "a replayed repaired break appends nothing and only re-arms"
 
-rm -f "$PARENT/state/procevent-inbox/$SID.$GEN.handled"
+rm -f "$PARENT/state/procevent-inbox/$SID.$BREAK_GEN.handled"
 if remote_env "$ADAPTER" retire ios > "$TMP_ROOT/retire-pending.out" 2>&1; then
   fail "remote reply retirement accepted an unhandled captured result"
 fi
@@ -1215,7 +1231,7 @@ assert_grep 'unhandled captured result' "$TMP_ROOT/retire-pending.out" \
   "remote reply retirement did not explain its pending-result refusal"
 assert_absent "$PARENT/state/procevent/$SID.source" \
   "refused retirement left the reply source running past its pending-result check"
-remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_TWELVE" >/dev/null 2>&1 || [ "$?" -eq 3 ] \
+remote_env "$ADAPTER" handle ios "$BREAK_GEN" "$RESULT_TWELVE" >/dev/null 2>&1 \
   || fail "pending continuity result could not be acknowledged after retirement refusal"
 remote_env "$ADAPTER" retire ios >/dev/null
 assert_absent "$PARENT/state/remote-replies/ios.cursor" "adapter retirement left its cursor"
@@ -1226,174 +1242,36 @@ assert_absent "$PARENT/state/remote-replies/ios.caught-up" \
   "adapter retirement left a caught-up watermark a later route could inherit"
 pass "remote reply retirement quiesces and refuses unhandled captured results"
 
-# Empty the remote log under the committed cursor and handle the break the
-# next blocking source reports. Sets RESULT_BREAK.
-break_repaired_route() { # <label> [expected-handle-status]
-  local label=$1 expected=${2:-3} runner handle_rc
-  stop_reply_listener || fail "the reply listener did not stop before the $label continuity break"
-  : > "$REMOTE/state/parent-replies.status"
-  GEN=$((GEN + 1))
-  remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" > "$TMP_ROOT/start-$label-break.out" 2>&1 &
-  runner=$!
-  wait "$runner" || fail "the $label continuity break was not captured"
-  RESULT_BREAK=$(find "$PARENT/state/procevent-inbox" -name "$SID.$GEN.result" -print -quit)
-  [ -n "$RESULT_BREAK" ] || fail "the $label continuity break produced no durable result"
-  [ "$(remote_env "$ADAPTER" classify "$RESULT_BREAK")" = continuity-broken ] \
-    || fail "the $label truncation was not classified as a continuity break"
-  set +e
-  remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_BREAK" > "$TMP_ROOT/handle-$label-break.out" 2>&1
-  handle_rc=$?
-  set -e
-  [ "$handle_rc" -eq "$expected" ] || fail "the $label continuity break returned an unexpected status: $handle_rc"
-}
-
-# Close the open continuity decision, put back the log the cursor was committed
-# against with one more line, and let the reader advance over that line. The
-# route is not retired, so the cursor moves only because new bytes were read.
-resolve_and_extend_route() { # <label> <log-content>
-  local label=$1 content=$2 bytes blocked_before
-  blocked_before=$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")
-  printf '%s\n' 'resolved [key=remote-reply-continuity-ios]: operator accepted the break' \
-    >> "$PARENT/state/ios.status"
-  printf '%s' "$content" > "$REMOTE/state/parent-replies.status"
-  bytes=$(wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
-  remote_env "$ADAPTER" arm ios >/dev/null
-  GEN=$((GEN + 1))
-  await_reply_result "$PARENT/state/procevent-inbox/$SID.$GEN.result" \
-    || fail "the route extended after the $label break was not read"
-  assert_grep "offset=$bytes" "$PARENT/state/remote-replies/ios.cursor" \
-    "the route extended after the $label break did not advance the cursor"
-  [ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq "$blocked_before" ] \
-    || fail "extending the route after the $label break appended a continuity break"
-  [ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-    || fail "extending the route after the $label break reopened the continuity decision"
-}
-
-# The resolved break above stays closed through an unchanged re-read. Repair
-# the log, let the reader advance, and truncate again. The later break is at
-# another reader position, so its line is new and the decision opens again.
+# A route armed after retirement starts clean. Its first break raises a new
+# incident that names the retirement count, and the repair closes it.
 printf 'working: route restored and readable again\n' > "$REMOTE/state/parent-replies.status"
 restored_bytes=$(wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
 remote_env "$ADAPTER" arm ios >/dev/null
 GEN=$((GEN + 1))
 await_reply_result "$PARENT/state/procevent-inbox/$SID.$GEN.result" \
-  || fail "the repaired route was not read"
+  || fail "the route restored after retirement was not read"
 assert_grep "offset=$restored_bytes" "$PARENT/state/remote-replies/ios.cursor" \
-  "the repaired route did not advance the cursor"
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 1 ] \
-  || fail "repairing the route appended a continuity break"
-[ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-  || fail "repairing the route reopened the continuity decision"
-break_repaired_route "second" 3
-RESULT_SECOND=$RESULT_BREAK
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 2 ] \
-  || fail "a later continuity break after repair appended nothing"
-second_offset=$(sed -n 's/^offset=//p' "$PARENT/state/remote-replies/ios.cursor")
-second_hash=$(sed -n 's/^prefix_sha256=//p' "$PARENT/state/remote-replies/ios.cursor" | tr 'A-F' 'a-f')
-second_prefix=$(printf '%.12s' "$second_hash")
-assert_grep "at offset ${second_offset} prefix ${second_prefix} retirements 1" "$PARENT/state/ios.status" \
-  "a later continuity break after repair did not record its reader position"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a later continuity break after repair did not reopen the decision"
-remote_env "$ADAPTER" ingest ios "$RESULT_SECOND" >/dev/null 2>&1 || true
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 2 ] \
-  || fail "a repeated read of the later continuity break appended again"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a repeated read of the later continuity break closed the decision"
-pass "a later continuity break after repair and re-advance opens the decision again"
-
-# A line from before the reader position was recorded names the route and the
-# reason only. It does not match the new line, so this same break appends once.
-awk '
-  /blocked \[key=remote-reply-continuity-ios\]/ {
-    sub(/ at offset [0-9]+ prefix [0-9a-f]+( retirements [0-9]+)?$/, "")
-  }
-  { print }
-' "$PARENT/state/ios.status" > "$TMP_ROOT/ios-status-old-format"
-mv "$TMP_ROOT/ios-status-old-format" "$PARENT/state/ios.status"
-printf '%s\n' 'resolved [key=remote-reply-continuity-ios]: operator accepted the break' \
-  >> "$PARENT/state/ios.status"
-[ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-  || fail "operator resolve left the old-format continuity decision open"
-set +e
-remote_env "$ADAPTER" handle ios "$GEN" "$RESULT_SECOND" > "$TMP_ROOT/handle-old-format.out" 2>&1
-handle_rc=$?
-set -e
-[ "$handle_rc" -eq 3 ] || fail "a continuity break after an old-format line returned an unexpected status: $handle_rc"
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 3 ] \
-  || fail "a continuity break after an old-format line appended nothing"
-assert_grep "at offset ${second_offset} prefix ${second_prefix} retirements 1" "$PARENT/state/ios.status" \
-  "a continuity break after an old-format line did not record the reader position"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a continuity break after an old-format line did not reopen the decision"
-remote_env "$ADAPTER" ingest ios "$RESULT_SECOND" >/dev/null 2>&1 || true
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 3 ] \
-  || fail "a repeated read after the old-format upgrade appended again"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a repeated read after the old-format upgrade closed the decision"
-pass "an old-format continuity line does not swallow the next break"
-
-# No retirement this time. The cursor leaves the escalated offset only because
-# the reader consumed new bytes, and that alone makes the next break new.
-LOG_RESTORED=$'working: route restored and readable again\n'
-LOG_EXTENDED=$LOG_RESTORED$'working: route extended without retirement\n'
-resolve_and_extend_route "second" "$LOG_EXTENDED"
-break_repaired_route "third" 3
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 4 ] \
-  || fail "a later continuity break after the cursor moved without retirement appended nothing"
-moved_offset=$(sed -n 's/^offset=//p' "$PARENT/state/remote-replies/ios.cursor")
-moved_hash=$(sed -n 's/^prefix_sha256=//p' "$PARENT/state/remote-replies/ios.cursor" | tr 'A-F' 'a-f')
-moved_prefix=$(printf '%.12s' "$moved_hash")
-assert_grep "at offset ${moved_offset} prefix ${moved_prefix} retirements 1" "$PARENT/state/ios.status" \
-  "a later continuity break after the cursor moved did not record its reader position"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a later continuity break after the cursor moved without retirement did not reopen the decision"
-pass "a later continuity break after the cursor moves without retirement opens the decision again"
-
-# Retire, put the same bytes back, and break at the same offset. The retirement
-# count makes that line new, so the decision opens once. The repeat stays silent.
-printf '%s\n' 'resolved [key=remote-reply-continuity-ios]: operator accepted the break' \
-  >> "$PARENT/state/ios.status"
-[ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-  || fail "operator resolve left the extended continuity decision open"
-remote_env "$ADAPTER" retire ios >/dev/null
-recorded_retirements=$(cat "$PARENT/state/remote-replies/ios.retirements" 2>/dev/null || true)
-[ "$recorded_retirements" = count=2 ] \
-  || fail "the second retirement did not advance the count (got: ${recorded_retirements:-absent})"
-printf '%s' "$LOG_EXTENDED" > "$REMOTE/state/parent-replies.status"
-remote_env "$ADAPTER" arm ios >/dev/null
+  "the restored route did not advance the cursor"
+restored_hash=$(sed -n 's/^prefix_sha256=//p' "$PARENT/state/remote-replies/ios.cursor" | tr 'A-F' 'a-f')
+restored_prefix=$(printf '%.12s' "$restored_hash")
+stop_reply_listener || fail "the reply listener did not stop before the post-retirement break"
+: > "$REMOTE/state/parent-replies.status"
 GEN=$((GEN + 1))
 await_reply_result "$PARENT/state/procevent-inbox/$SID.$GEN.result" \
-  || fail "the restored route was not read"
-assert_grep "offset=${moved_offset}" "$PARENT/state/remote-replies/ios.cursor" \
-  "restoring the same bytes did not reach the same offset"
-restored_hash=$(sed -n 's/^prefix_sha256=//p' "$PARENT/state/remote-replies/ios.cursor" | tr 'A-F' 'a-f')
-[ "$restored_hash" = "$moved_hash" ] || fail "restoring the same bytes changed the prefix hash"
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 4 ] \
-  || fail "restoring the same bytes appended a continuity break"
-[ -z "$(status_open_decisions "$PARENT/state/ios.status")" ] \
-  || fail "restoring the same bytes reopened the continuity decision"
-break_repaired_route "retired-same" 3
-RESULT_RETIRED=$RESULT_BREAK
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 5 ] \
-  || fail "a continuity break after an identical restore appended nothing"
-assert_grep "at offset ${moved_offset} prefix ${moved_prefix} retirements 2" "$PARENT/state/ios.status" \
-  "a continuity break after an identical restore did not record the new retirement count"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a continuity break after an identical restore did not reopen the decision"
-remote_env "$ADAPTER" ingest ios "$RESULT_RETIRED" >/dev/null 2>&1 || true
-[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 5 ] \
-  || fail "a repeated read of the break after an identical restore appended again"
-assert_contains "$(status_open_decisions "$PARENT/state/ios.status")" \
-  $'remote-reply-continuity-ios\t' \
-  "a repeated read of the break after an identical restore closed the decision"
-pass "a continuity break after retirement and an identical restore opens the decision once"
+  || fail "the break after retirement was not captured and handled"
+[ "$(grep -cF 'blocked [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 2 ] \
+  || fail "a break after retirement did not raise a new incident"
+assert_grep "at offset ${restored_bytes} prefix ${restored_prefix} retirements 1; re-synchronising by content" \
+  "$PARENT/state/ios.status" "the break after retirement did not record its reader position"
+stop_reply_listener || fail "the reply listener did not stop after the post-retirement break"
+quiet_rc=0
+FM_REMOTE_REPLY_WAIT_SECONDS=1 remote_env "$ADAPTER" source ios >/dev/null 2>&1 || quiet_rc=$?
+[ "$quiet_rc" -eq 75 ] || fail "the quiet window after the post-retirement repair exited with status $quiet_rc"
+[ "$(grep -cF 'resolved [key=remote-reply-continuity-ios]' "$PARENT/state/ios.status")" -eq 2 ] \
+  || fail "the post-retirement repair did not close its incident once"
+assert_not_contains "$(status_open_decisions "$PARENT/state/ios.status")" remote-reply-continuity-ios \
+  "the post-retirement incident stayed open"
+pass "a break after retirement raises a new incident that the repair closes"
 
 # A directory cannot be removed by rm without -r, for any user. Retirement must
 # fail and leave the count where it was.
