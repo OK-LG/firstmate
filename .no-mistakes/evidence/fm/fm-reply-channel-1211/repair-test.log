@@ -12,6 +12,6 @@ ok - retirement closes open channel findings
 ok - the watcher cycle raises the stall incident and wakes on it
 FM_TEST_COMPLETE
 
-real	1m41.905s
-user	0m14.653s
-sys	0m42.393s
+real	1m39.748s
+user	0m13.889s
+sys	0m38.736s

@@ -1,0 +1,118 @@
+== S1: remote rewrites an old line, then writes 30 replies
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=0 status=delta reason=
+  mirror after first read:
+    done [at=1763942400]: Nov summary report=data/reports/nov24.md
+    working [at=1763942401]: chasing refunds
+    note [at=1797055119]: remote document did not transfer for head-gb: data/reports/nov24.md - file parent is unavailable
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=4 status=continuity-broken reason=prefix-changed
+  incident: blocked [key=remote-reply-continuity-head-gb] [at=1797055122]: remote reply continuity broke for head-gb (prefix-changed) at offset 104 prefix 51d94b69aa97 retirements 0; re-synchronising by content
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=0 status=delta reason=
+  30 replies each mirrored exactly once: 1; changed line re-sent once: 1; cursor=956 log_bytes=956
+  closing: resolved [key=remote-reply-continuity-head-gb] [at=1797055127]: remote reply channel for head-gb delivers again: re-synchronised by content after its remote log changed (prefix-changed); resumed at offset 0 (was 104), re-sent 1 changed line(s), skipped 1 already-delivered line(s), delivered 30 new line(s)
+  RESULT: pass (S1)
+== S3: a break opens one blocked incident line; a later delivery closes it
+  blocked lines=1 resolved lines=1 open keys after delivery: []
+  RESULT: pass (S3)
+== S2: operator puts the known-broken cursor back and re-arms
+  cursor put back to broken offset=104
+  $ arm head-gb (remote unreachable) -> rc=1: error: the reply cursor for head-gb is known broken and could not be re-synchronised; it was not re-armed
+  $ arm head-gb (remote reachable) -> rc=0: registered: remote-reply-head-gb (remote-reply) armed: remote-reply-head-gb offset=956 
+  cursor now offset=956 (broken was 104)
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=75 ingest_rc=-  
+  lines mirrored more than once: 0
+  RESULT: pass (S2)
+== S4: no completed read for longer than the default stall bound (600 s)
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=75 ingest_rc=-  
+  open keys before the stall: []
+  $ health -> rc=0
+  $ health (again) -> rc=0
+  stall incident lines: 1
+    blocked [key=remote-reply-continuity-head-gb] [at=1797055138]: remote reply channel for head-gb stalled: no completed read for 60 min (last: 2026-12-12T04:58Z); replies from head-gb are not reaching this home
+  open keys: [remote-reply-continuity-head-gb ]
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=75 ingest_rc=-  
+  after a completed read: resolved [key=remote-reply-continuity-head-gb] [at=1797055140]: remote reply channel for head-gb delivers again
+  open keys after the read: []
+  -- real fm-watch.sh cycle with FM_HOME=scratch watch home, remote unreachable
+  watcher output:
+    signal: /tmp/fm-live-scratch.hj0I8L/watch-home/state/head-gb.status
+  watch-home status:
+    blocked [key=remote-reply-continuity-head-gb] [at=1797055143]: remote reply channel for head-gb stalled: no completed read for 60 min (last: 2026-12-12T04:58Z); replies from head-gb are not reaching this home
+  health ok=1 watcher ok=1
+  RESULT: pass (S4)
+== S5: daily cross-check finds a remote open key that never reached the parent
+  $ crosscheck head-gb -> rc=0
+  finding: blocked [key=remote-reply-crosscheck-head-gb] [at=1797055148]: daily cross-check found 1 open key(s) on head-gb's reply channel that never reached this home: refund-policy (needs-decision); read them on the remote home
+  open keys: [remote-reply-crosscheck-head-gb ]
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=0 status=delta reason=
+  $ crosscheck head-gb -> rc=0
+  closing: resolved [key=remote-reply-crosscheck-head-gb] [at=1797055153]: daily cross-check found every open key on head-gb's reply channel in this home
+  open keys: [refund-policy ]
+  RESULT: pass (S5)
+== S6 (adversarial): open, deliver, resolve, re-open with a new stamp; the re-opening is lost
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=0 status=delta reason=
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=0 status=delta reason=
+  remote re-opened deploy at=1797048013; parent has key=deploy lines: 2
+  $ crosscheck head-gb -> rc=0
+  finding: blocked [key=remote-reply-crosscheck-head-gb] [at=1797055161]: daily cross-check found 1 open key(s) on head-gb's reply channel that never reached this home: deploy (blocked); read them on the remote home
+  $ fm-procevent-remote-reply.sh source head-gb; ingest -> source_rc=0 ingest_rc=0 status=delta reason=
+  $ crosscheck head-gb -> rc=0
+  closing: resolved [key=remote-reply-crosscheck-head-gb] [at=1797055166]: daily cross-check found every open key on head-gb's reply channel in this home
+  open keys: [refund-policy deploy ]
+  RESULT: pass (S6)
+== final parent mirror (state/head-gb.status)
+    done [at=1763942400]: Nov summary report=data/reports/nov24.md
+    working [at=1763942401]: chasing refunds
+    note [at=1797055119]: remote document did not transfer for head-gb: data/reports/nov24.md - file parent is unavailable
+    blocked [key=remote-reply-continuity-head-gb] [at=1797055122]: remote reply continuity broke for head-gb (prefix-changed) at offset 104 prefix 51d94b69aa97 retirements 0; re-synchronising by content
+    working [at=1763942401]: chasing refunds (corrected) [re-sent: this line changed on the remote after it was delivered]
+    done [at=1765401]: reply 01
+    done [at=1765402]: reply 02
+    done [at=1765403]: reply 03
+    done [at=1765404]: reply 04
+    done [at=1765405]: reply 05
+    done [at=1765406]: reply 06
+    done [at=1765407]: reply 07
+    done [at=1765408]: reply 08
+    done [at=1765409]: reply 09
+    done [at=1765410]: reply 10
+    done [at=1765411]: reply 11
+    done [at=1765412]: reply 12
+    done [at=1765413]: reply 13
+    done [at=1765414]: reply 14
+    done [at=1765415]: reply 15
+    done [at=1765416]: reply 16
+    done [at=1765417]: reply 17
+    done [at=1765418]: reply 18
+    done [at=1765419]: reply 19
+    done [at=1765420]: reply 20
+    done [at=1765421]: reply 21
+    done [at=1765422]: reply 22
+    done [at=1765423]: reply 23
+    done [at=1765424]: reply 24
+    done [at=1765425]: reply 25
+    done [at=1765426]: reply 26
+    done [at=1765427]: reply 27
+    done [at=1765428]: reply 28
+    done [at=1765429]: reply 29
+    done [at=1765430]: reply 30
+    resolved [key=remote-reply-continuity-head-gb] [at=1797055127]: remote reply channel for head-gb delivers again: re-synchronised by content after its remote log changed (prefix-changed); resumed at offset 0 (was 104), re-sent 1 changed line(s), skipped 1 already-delivered line(s), delivered 30 new line(s)
+    blocked [key=remote-reply-continuity-head-gb] [at=1797055128]: remote reply continuity broke for head-gb (known-broken-cursor) at offset 104 prefix 51d94b69aa97 retirements 0; re-synchronising by content
+    resolved [key=remote-reply-continuity-head-gb] [at=1797055133]: remote reply channel for head-gb delivers again: re-synchronised by content after its remote log changed (known-broken-cursor); resumed at offset 956 (was 104), re-sent 0 changed line(s), skipped 0 already-delivered line(s), delivered 0 new line(s)
+    blocked [key=remote-reply-continuity-head-gb] [at=1797055138]: remote reply channel for head-gb stalled: no completed read for 60 min (last: 2026-12-12T04:58Z); replies from head-gb are not reaching this home
+    resolved [key=remote-reply-continuity-head-gb] [at=1797055140]: remote reply channel for head-gb delivers again
+    blocked [key=remote-reply-crosscheck-head-gb] [at=1797055148]: daily cross-check found 1 open key(s) on head-gb's reply channel that never reached this home: refund-policy (needs-decision); read them on the remote home
+    needs-decision [key=refund-policy] [at=1797047945]: refund or not?
+    resolved [key=remote-reply-crosscheck-head-gb] [at=1797055153]: daily cross-check found every open key on head-gb's reply channel in this home
+    blocked [key=deploy] [at=1797047953]: waiting on the deploy window
+    resolved [key=deploy] [at=1797047953]: deployed
+    blocked [key=remote-reply-crosscheck-head-gb] [at=1797055161]: daily cross-check found 1 open key(s) on head-gb's reply channel that never reached this home: deploy (blocked); read them on the remote home
+    blocked [key=deploy] [at=1797048013]: the deploy failed again
+    resolved [key=remote-reply-crosscheck-head-gb] [at=1797055166]: daily cross-check found every open key on head-gb's reply channel in this home
+== results
+S1	pass
+S3	pass
+S2	pass
+S4	pass
+S5	pass
+S6	pass
+scratch: /tmp/fm-live-scratch.hj0I8L (removed)

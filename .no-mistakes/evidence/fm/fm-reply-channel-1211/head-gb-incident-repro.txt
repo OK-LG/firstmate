@@ -1,0 +1,32 @@
+== 1. Remote has 24 Nov history with a report= pointer; parent reads it
+  read#1 source_rc=0 ingest_rc=0 status=delta
+  parent mirror line (report path rewritten to the local copy):
+    done [at=1763942400]: Nov summary report=data/remote-secondmates/head-gb/data/reports/nov24.md
+  cursor: schema=fm-remote-reply-cursor.v1 offset=104 prefix_sha256=51d94b69aa976f39dd34be81493aa86c83ba0318a0d8a2bd047eedc36a055ed9 
+== 2. Remote rewrites old prefix bytes (sed -i on the 24 Nov line) and then writes 30 replies
+  read#2 source_rc=0 ingest_rc=4 status=continuity-broken
+  incident line:
+    blocked [key=remote-reply-continuity-head-gb] [at=1797041958]: remote reply continuity broke for head-gb (prefix-changed) at offset 104 prefix 51d94b69aa97 retirements 0; re-synchronising by content
+  read#3 source_rc=0 ingest_rc=0 status=delta
+  replies 01-30 mirrored exactly once each: 1 
+  re-sent line:
+    working [at=1763942401]: chasing refunds (corrected) [re-sent: this line changed on the remote after it was delivered]
+    resolved [key=remote-reply-continuity-head-gb] [at=1797041963]: remote reply channel for head-gb delivers again: re-synchronised by content after its remote log changed (prefix-changed); resumed at offset 0 (was 104), re-sent 1 changed line(s), skipped 1 already-delivered line(s), delivered 30 new line(s)
+  closing line:
+    resolved [key=remote-reply-continuity-head-gb] [at=1797041963]: remote reply channel for head-gb delivers again: re-synchronised by content after its remote log changed (prefix-changed); resumed at offset 0 (was 104), re-sent 1 changed line(s), skipped 1 already-delivered line(s), delivered 30 new line(s)
+== 3. Operator hand re-arm puts the broken cursor back (as on 10 Dec 17:56Z)
+  arm rc=0; cursor now differs from broken cursor: yes
+    registered: remote-reply-head-gb (remote-reply)
+    armed: remote-reply-head-gb offset=1436
+  read#4 source_rc=75 ingest_rc=- 
+  duplicates after re-arm (lines mirrored >1 time): 0
+== 4. Daily cross-check: a decision the parent never got
+  finding:
+    blocked [key=remote-reply-crosscheck-head-gb] [at=1797041970]: daily cross-check found 1 open key(s) on head-gb's reply channel that never reached this home: refund-policy (needs-decision); read them on the remote home
+  read#5 source_rc=0 ingest_rc=0 status=delta
+  after delivery:
+    resolved [key=remote-reply-crosscheck-head-gb] [at=1797041975]: daily cross-check found every open key on head-gb's reply channel in this home
+== 5. Stall alarm: no completed read for longer than the bound
+    blocked [key=remote-reply-continuity-head-gb] [at=1797041978]: remote reply channel for head-gb stalled: no completed read for 0 min (last: 2026-12-12T02:19Z); replies from head-gb are not reaching this home
+  read#6 source_rc=75 ingest_rc=- 
+    resolved [key=remote-reply-continuity-head-gb] [at=1797041980]: remote reply channel for head-gb delivers again

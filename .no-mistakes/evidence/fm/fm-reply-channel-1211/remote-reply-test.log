@@ -40,7 +40,4 @@ ok - a break after retirement raises a new incident that the repair closes
 ok - a failed cursor removal does not increase the retirement count
 ok - a retirement that stops after removing the cursor leaves the old count
 ALL TESTS PASSED
-
-real	4m41.935s
-user	1m0.637s
-sys	2m34.337s
+rc=0
