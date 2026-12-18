@@ -128,8 +128,9 @@ These bounds keep idle machines short-lived:
 ## Active limits
 
 - A ship must use the `direct-PR` delivery mode: a machine has no no-mistakes daemon, and `local-only` needs a local copy.
-- Boat runs the `claude` and `codex` harnesses only, and never a secondmate.
-- Interactive Codex did not start on the boat AI proxy when last checked, so a Codex launch currently refuses at the screen check (see [the verification record](verification/runtime-backends.md#boat)).
+- Boat runs Claude workers, and never a secondmate.
+- A Codex launch starts the machine, then refuses with the Codex error that the agent screen shows and deletes the machine, because interactive Codex does not start on the boat AI proxy (see [the verification record](verification/runtime-backends.md#boat)).
+  Nothing falls back to another harness.
 - The project's origin must be a GitHub repository.
 - Paths in the launch brief that point into Firstmate's code root, rather than its home, are not rewritten.
 
@@ -142,4 +143,5 @@ FM_BOAT_LIVE=1 tests/fm-backend-boat-live-e2e.test.sh
 
 The first runs every launch, refusal, sync, steer, peek and cleanup path against a fake boat.dev API.
 The second starts one real machine with this home's boat configuration, so it costs money and model quota.
+It launches a ship (or a scout with `FM_BOAT_LIVE_KIND=scout`) whose worker makes no commit, then checks the status sync, a refused cleanup of the unfinished task, a steer and its acknowledgement, the report, and a cleanup that passes the landed-work test and deletes the machine.
 [`verification/runtime-backends.md`](verification/runtime-backends.md#boat) records the live evidence.

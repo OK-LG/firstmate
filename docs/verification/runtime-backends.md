@@ -4136,6 +4136,31 @@ FM_BOAT_LIVE=1 FM_BOAT_LIVE_CONFIG=<config dir> FM_BOAT_LIVE_ENV=<home>/config/b
   FM_BOAT_LIVE_PROJECT=<GitHub clone> FM_BOAT_LIVE_HARNESS=claude tests/fm-backend-boat-live-e2e.test.sh
 ```
 
+Run at 21:06 UTC with a ship (the default kind), Claude Code 2.1.353, an allowed Claude account with quota, and the builder environment:
+
+```text
+# spawn: spawned <task> harness=claude kind=ship mode=direct-PR yolo=off window=<machine>:fm-<task> worktree=boat://<machine>/home/user/work/<repo> backend=boat account=claude-subscription:<account id>
+# machine <machine> started in 103s
+# claude in the machine: 2.1.353 (Claude Code)
+ok - claude 2.1.353 (Claude Code) starts a ship on a fresh boat machine and reads alive
+# first status line reached the home after 115s
+ok - the worker's status line reached the home through the sync
+# early cleanup: error: the task copy has 1 uncommitted or untracked paths
+# early cleanup: REFUSED: boat ship task <task>'s copy in its VM holds work that is not landed (see the reason above).
+ok - cleanup of the unfinished ship is refused and keeps the machine and the agent
+# steer sent after 129s
+# report read back after 141s: boat live smoke ok steer-<token>
+ok - the steer landed in the machine, was acknowledged, and its report reached the home
+# cleanup: teardown <task> complete (window <machine>:fm-<task>, worktree boat://<machine>/home/user/work/<repo>)
+# machine <machine> gone; total 151s
+ok - cleanup passed the landed-work test, deleted the machine, and boat.dev reports it gone
+```
+
+Two earlier runs of the same guard that evening passed the same six checks in 154 and 168 seconds.
+A listing afterwards showed no machine with the `managed-by=firstmate` label.
+
+At 15:41 UTC, before that account was active, the same command refused at the screen check:
+
 ```text
 # spawn: error: the agent cannot work on this machine: ⎿  You've hit your weekly limit · resets Dec 22, 11pm (UTC) (machine <id> deleted)
 # spawn: error: boat launch of <task> refused; nothing falls back to a local copy
@@ -4150,10 +4175,11 @@ The same command with `FM_BOAT_LIVE_HARNESS=codex`:
 not ok - boat launch of <task> failed (exit 1)
 ```
 
-Both runs created the machine, cloned the project at its default branch, started the harness in the task's tmux session, refused on the harness's own screen line, and deleted the machine; a listing afterwards showed no machine with the `managed-by=firstmate` label.
+Both refused runs created the machine, cloned the project at its default branch, started the harness in the task's tmux session, refused on the harness's own screen line, and deleted the machine.
 Forcing an https `chatgpt_base_url` in the machine only changes the Codex error to `workspace routing discovery timed out`.
 
 ### Not verified
 
-- A worker writing its report on a live machine: every allowed account was at its usage limit on 2026-12-18.
-- A relaunch into a live machine, and a ship's push and landed-work test against GitHub.
+- A relaunch into a live machine.
+- A ship pushing its own branch from a live machine: the live ship lands because its head stays on the remote base branch.
+- A Codex worker doing any work, because of the proxy error above.

@@ -646,7 +646,7 @@ Paseo and tern stay explicit-only because their runtime markers leak into every 
 
 Any value other than `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, `hc`, or `boat` is rejected until another adapter is implemented and verified.
 `fm-spawn.sh` accepts `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, `hc`, and `boat` for ship and scout tasks; `backend=orca`, `backend=cmux`, `backend=paseo`, `backend=tern`, and `backend=hc` all still refuse `--secondmate` until secondmate launch semantics are designed for each, while `backend=t3code` supports secondmates and runs only the `claude` and `codex` harnesses.
-`backend=boat` refuses `--secondmate`, runs only the `claude` and `codex` harnesses, and accepts a ship only in the `direct-PR` delivery mode ([Active limits](boat-backend.md#active-limits)).
+`backend=boat` refuses `--secondmate`, runs Claude workers (a Codex launch refuses with the agent's own error), and accepts a ship only in the `direct-PR` delivery mode ([Active limits](boat-backend.md#active-limits)).
 
 `codex-app` is not an accepted runtime backend yet; [`docs/codex-app-backend.md`](codex-app-backend.md) owns the Codex App boundary.
 
