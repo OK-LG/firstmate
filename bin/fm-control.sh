@@ -1200,6 +1200,21 @@ safe_checkpoint() {
   local wt_real wt_top wt_top_real head head_ref head_ref_status status_output dirty children marker child_meta
   CHECKPOINT_LINES=()
   [ -n "$WT" ] || die "task $ID has no recorded worktree; refusing to relaunch without a recorded local copy to preserve"
+  if [ "$BACKEND" = boat ]; then
+    # A boat task's only copy is inside its VM (bin/fm-boat-lib.sh), so the
+    # checkpoint is read there; an unreadable VM refuses like a missing copy.
+    local boat_facts boat_repo
+    fm_backend_source boat || die "the boat adapter could not be loaded to read task $ID's copy"
+    boat_repo=$(fm_boat_worktree_path "$WT") || die "task $ID's recorded copy $WT is not a boat copy path"
+    fm_boat_work_facts "$(fm_meta_get "$META" boat_vm)" "$boat_repo" \
+      || die "task $ID's copy in its boat VM cannot be read ($FM_BOAT_ERROR); refusing to relaunch without accounting for its work"
+    boat_facts=$FM_BOAT_FACTS
+    head=$(printf '%s\n' "$boat_facts" | sed -n 's/^head=//p' | tail -1)
+    dirty=no
+    [ "$(printf '%s\n' "$boat_facts" | sed -n 's/^dirty=//p' | tail -1)" = 0 ] || dirty=yes
+    CHECKPOINT_LINES+=("worktree_head=${head:-unborn}" "worktree_dirty=$dirty")
+    return 0
+  fi
   [ -d "$WT" ] || die "task $ID's recorded worktree $WT is missing; refusing to relaunch and lose track of its work"
   wt_real=$(cd "$WT" 2>/dev/null && pwd -P) || die "task $ID's recorded worktree $WT cannot be resolved"
   wt_top=$(git -C "$WT" rev-parse --show-toplevel 2>/dev/null) \

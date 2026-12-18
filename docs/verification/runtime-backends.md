@@ -4114,3 +4114,75 @@ Real Herdr.app exercise on 2026-11-02: the official herdr-app 0.1.11 bundle (sha
 - A spawn with a real harness rather than the stand-in.
 - `send --wait`'s `started`/`working` proof against a real status-reporting harness; the lab run covered a non-reporting shell, whose verdict falls to the composer screen.
 - Native `status.state` reported by a real harness launched through `bin/fm-spawn.sh`.
+
+## Boat
+
+Measured on 2026-12-18 on Linux against the live boat.dev v1 API, with fresh machines that each test deleted again.
+Environment names and account ids are replaced by placeholders.
+
+### Machine facts the adapter depends on
+
+| Probe | Result |
+| --- | --- |
+| A fresh machine created with `snapshots: false` and no `from` snapshot | User `user`, `HOME=/home/user`, passwordless sudo; tmux 3.4, git, gh 2.97 logged in through the environment's `GH_TOKEN`, codex-cli 0.179.0, Claude Code 2.1.352, node 24 and jq installed; no no-mistakes and no treehouse. |
+| Model logins in a machine whose credential profile has the AI proxy on | Claude through `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL` pointing at the proxy; Codex through a placeholder `~/.codex/auth.json`. |
+| `POST /sandboxes/<id>/commands` with `timeoutSeconds: 900` | `400 invalid_timeout`: "timeoutSeconds must be an integer between 1 and 600."; `fm_boat_exec` now caps every command at 600 seconds. |
+| `DELETE /sandboxes/<id>` with `X-Ascii-Confirm-Delete: <id>`, then `GET /sandboxes/<id>` | The GET answers 404, which the absence proof reads as gone. |
+
+### Live guard runs
+
+```sh
+FM_BOAT_LIVE=1 FM_BOAT_LIVE_CONFIG=<config dir> FM_BOAT_LIVE_ENV=<home>/config/boat.env \
+  FM_BOAT_LIVE_PROJECT=<GitHub clone> FM_BOAT_LIVE_HARNESS=claude tests/fm-backend-boat-live-e2e.test.sh
+```
+
+Run at 21:06 UTC with a ship (the default kind), Claude Code 2.1.353, an allowed Claude account with quota, and the builder environment:
+
+```text
+# spawn: spawned <task> harness=claude kind=ship mode=direct-PR yolo=off window=<machine>:fm-<task> worktree=boat://<machine>/home/user/work/<repo> backend=boat account=claude-subscription:<account id>
+# machine <machine> started in 103s
+# claude in the machine: 2.1.353 (Claude Code)
+ok - claude 2.1.353 (Claude Code) starts a ship on a fresh boat machine and reads alive
+# first status line reached the home after 115s
+ok - the worker's status line reached the home through the sync
+# early cleanup: error: the task copy has 1 uncommitted or untracked paths
+# early cleanup: REFUSED: boat ship task <task>'s copy in its VM holds work that is not landed (see the reason above).
+ok - cleanup of the unfinished ship is refused and keeps the machine and the agent
+# steer sent after 129s
+# report read back after 141s: boat live smoke ok steer-<token>
+ok - the steer landed in the machine, was acknowledged, and its report reached the home
+# cleanup: teardown <task> complete (window <machine>:fm-<task>, worktree boat://<machine>/home/user/work/<repo>)
+# machine <machine> gone; total 151s
+ok - cleanup passed the landed-work test, deleted the machine, and boat.dev reports it gone
+```
+
+Two earlier runs of the same guard that evening passed the same six checks in 154 and 168 seconds.
+A listing afterwards showed no machine with the `managed-by=firstmate` label.
+
+At 15:41 UTC, before that account was active, the same command refused at the screen check:
+
+```text
+# spawn: error: the agent cannot work on this machine: ⎿  You've hit your weekly limit · resets Dec 22, 11pm (UTC) (machine <id> deleted)
+# spawn: error: boat launch of <task> refused; nothing falls back to a local copy
+ok - the refused launch named the usage limit and left no machine
+skip: live: the allowed claude account has no model quota: ...
+```
+
+The same command with `FM_BOAT_LIVE_HARNESS=codex`:
+
+```text
+# spawn: error: the agent cannot work on this machine: Error: account/read failed: account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603) (machine <id> deleted)
+not ok - boat launch of <task> failed (exit 1)
+```
+
+Both refused runs created the machine, cloned the project at its default branch, started the harness in the task's tmux session, refused on the harness's own screen line, and deleted the machine.
+Forcing an https `chatgpt_base_url` in the machine only changes the Codex error to `workspace routing discovery timed out`.
+
+The backend now refuses a Codex launch before machine creation: its harness check and `bin/fm-boat.sh launch` and `relaunch` refuse `codex` with this recorded proxy error, so no machine is created.
+The live guard with `FM_BOAT_LIVE_HARNESS=codex` expects that refusal, proves that no machine carries the run's task label, and ends with an explicit skip that names the reason.
+
+### Not verified
+
+- A relaunch into a live machine.
+- A ship pushing its own branch from a live machine: the live ship lands because its head stays on the remote base branch.
+- A Codex worker doing any work, because of the proxy error above.

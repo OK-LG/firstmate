@@ -4359,6 +4359,29 @@ home_summary_refresh_detached() {
   HOME_SUMMARY_PID=$!
 }
 
+# Boat task records (docs/boat-backend.md): a detached sync round, at most one
+# every FM_BOAT_SYNC_INTERVAL seconds (default 15), carries each boat worker's
+# status lines, busy events, inbox acknowledgements and task material from its
+# VM into this home, where the ordinary status reading below sees them on a
+# later poll. A round still running is not doubled; bin/fm-boat-lib.sh's
+# per-task lock also skips a task another sync holds.
+BOAT_SYNC_PID=
+BOAT_SYNC_LAST=
+boat_sync_detached() {
+  if [ -n "$BOAT_SYNC_PID" ]; then
+    if kill -0 "$BOAT_SYNC_PID" 2>/dev/null; then
+      return 0
+    fi
+    wait "$BOAT_SYNC_PID" 2>/dev/null || true
+    BOAT_SYNC_PID=
+  fi
+  [ -z "$BOAT_SYNC_LAST" ] || [ $((SECONDS - BOAT_SYNC_LAST)) -ge "${FM_BOAT_SYNC_INTERVAL:-15}" ] || return 0
+  BOAT_SYNC_LAST=$SECONDS
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+    "$SCRIPT_DIR/fm-boat.sh" sync-all </dev/null >/dev/null 2>&1 &
+  BOAT_SYNC_PID=$!
+}
+
 # Opt-in lane capacity facts (docs/configuration.md "Lane capacity"): publish
 # state/lane-capacity.json detached for the same beacon-freshness reason as the
 # home summary above. bin/fm-capacity.sh's header owns the document.
@@ -4511,6 +4534,8 @@ while :; do
   # many per-window lookups below stop rescanning every meta file each time.
   fm_backend_meta_index_build "$STATE"
 
+  # Boat task records: a home with no boat task costs one glob.
+  ! compgen -G "$STATE/*.boat-sync" >/dev/null || boat_sync_detached
   # Opt-in fleet activity ledger (docs/fleet-ledger.md): pick up newly appended
   # status lines before this cycle can exit on a wake. Off costs one file test.
   [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" capture || true

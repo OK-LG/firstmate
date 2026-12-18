@@ -937,11 +937,11 @@ test_backend_capability_table_matches_prior_name_lists() {
   for backend in $FM_BACKEND_KNOWN; do
     for cap in $flag_caps; do
       case "$cap" in
-        visible-capture) yes_list="tmux herdr zellij rex tern hc" ;;
+        visible-capture) yes_list="tmux herdr zellij rex tern hc boat" ;;
         push) yes_list="herdr rex t3code" ;;
-        state-verified) yes_list="tmux herdr rex t3code" ;;
-        exit) yes_list="tmux herdr zellij orca cmux paseo rex tern hc" ;;
-        relaunch) yes_list="tmux herdr rex" ;;
+        state-verified) yes_list="tmux herdr rex t3code boat" ;;
+        exit) yes_list="tmux herdr zellij orca cmux paseo rex tern hc boat" ;;
+        relaunch) yes_list="tmux herdr rex boat" ;;
         secondmate) yes_list="tmux herdr zellij rex t3code" ;;
         remote-secondmate) yes_list="herdr rex" ;;
         supervisor) yes_list="tmux herdr rex t3code" ;;
@@ -955,7 +955,7 @@ test_backend_capability_table_matches_prior_name_lists() {
       if [ "$want" = yes ]; then expect_code 0 "$rc" "fm_backend_capable $backend $cap"; else expect_code 1 "$rc" "fm_backend_capable $backend $cap"; fi
     done
     case "$backend" in
-      tmux|herdr|zellij|cmux|paseo|rex|tern|hc) keys='Escape Enter C-c C-u' ;;
+      tmux|herdr|zellij|cmux|paseo|rex|tern|hc|boat) keys='Escape Enter C-c C-u' ;;
       orca) keys='Enter C-c' ;;
       t3code) keys='Escape Enter C-c' ;;
       *) fail "no prior key list for known backend $backend" ;;
@@ -969,6 +969,7 @@ test_backend_capability_table_matches_prior_name_lists() {
       rex) tools='rex jq treehouse' ;;
       tern) tools='tern jq treehouse' ;;
       hc) tools='hc jq treehouse' ;;
+      boat) tools='curl jq base64' ;;
       orca) tools='orca' ;;
       t3code) tools='node treehouse' ;;
       *) fail "no prior required-tools set for known backend $backend" ;;
