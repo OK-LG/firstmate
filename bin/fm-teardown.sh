@@ -638,7 +638,8 @@ if [ -f "$META" ] && [ ! -L "$META" ]; then
   TEARDOWN_LOCK_WT=$(fm_meta_get "$META" worktree)
   TEARDOWN_LOCK_PROJECT=$(fm_meta_get "$META" project)
   TEARDOWN_TREEHOUSE_POOL_PATH=
-  if [ "$TEARDOWN_LOCK_KIND" != secondmate ] && [ "$TEARDOWN_LOCK_BACKEND" != orca ]; then
+  if [ "$TEARDOWN_LOCK_KIND" != secondmate ] && [ "$TEARDOWN_LOCK_BACKEND" != orca ] \
+    && [ "$TEARDOWN_LOCK_BACKEND" != boat ]; then
     teardown_resolve_treehouse_slot "$TEARDOWN_LOCK_PROJECT" "$TEARDOWN_LOCK_WT" || exit 1
   fi
   if [ -n "$TEARDOWN_TREEHOUSE_POOL_PATH" ]; then
@@ -1369,7 +1370,7 @@ KIND=$TEARDOWN_META_KIND
 TEARDOWN_POOL_SLOT_LOST=0
 EXPECTED_TREEHOUSE_PROJECT_LOCK=
 TEARDOWN_TREEHOUSE_POOL_PATH=
-if [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
+if [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] && [ "$BACKEND" != boat ]; then
   teardown_resolve_treehouse_slot "$PROJ" "$WT" || exit 1
 fi
 if [ -n "$TEARDOWN_TREEHOUSE_POOL_PATH" ]; then
@@ -2744,6 +2745,7 @@ require_orca_worktree_path_match_if_present() {
 teardown_live_slot_path() {
   [ "$KIND" != secondmate ] || return 1
   [ "$BACKEND" != orca ] || return 1
+  [ "$BACKEND" != boat ] || return 1
   teardown_resolve_treehouse_slot "$PROJ" "$WT" || return 2
   [ -n "$TEARDOWN_TREEHOUSE_POOL_PATH" ] || return 1
   canonical_existing_dir "$WT" || return 2
@@ -3930,6 +3932,26 @@ if [ "$KIND" = secondmate ] && [ "$FORCE" = "--force" ]; then
   cleanup_firstmate_home_children "$HOME_PATH" || exit $?
 fi
 
+# A boat task's records and its only copy live in its VM (bin/fm-boat-lib.sh).
+# One final sync brings its last status lines and its task material - a
+# scout's report included - home before any gate below reads them. A ship's
+# copy must then prove, inside the VM and after a fetch, that it is clean and
+# that a remote branch or a merged PR holds its HEAD; the VM delete below
+# re-checks the same facts. --force is the explicit discard.
+if [ "$BACKEND" = boat ] && [ "$FORCE" != "--force" ]; then
+  if ! FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+      "$SCRIPT_DIR/fm-boat.sh" sync "$ID"; then
+    echo "REFUSED: boat task $ID's records could not be synced from its VM; refusing cleanup before its last status and task material are home." >&2
+    exit 1
+  fi
+  if [ "$KIND" = ship ] && ! FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+      "$SCRIPT_DIR/fm-boat.sh" landed "$ID" >/dev/null; then
+    echo "REFUSED: boat ship task $ID's copy in its VM holds work that is not landed (see the reason above)." >&2
+    echo "Have the worker push it, or use --force after explicit discard approval." >&2
+    exit 1
+  fi
+fi
+
 if [ "$KIND" = scout ] && [ "$FORCE" != "--force" ]; then
   REPORT="$DATA/$ID/report.md"
   if [ ! -f "$REPORT" ]; then
@@ -4326,6 +4348,10 @@ elif [ "$BACKEND" != orca ] && [ "$BACKEND" != t3code ] && [ "$BACKEND" != herdr
   if [ "$BACKEND" = rex ] && { [ -e "$STATE/.rex-mark-$ID" ] || [ -e "$STATE/.rex-progress-$ID" ] || [ -e "$STATE/.rex-tint-$ID" ]; }; then
     FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-rex-marks.sh" clear "$ID" >/dev/null 2>&1 || true
   fi
+  # Closing a boat endpoint deletes its VM, which re-proves the landed-work
+  # facts first (bin/backends/boat.sh); --force is the recorded discard.
+  # shellcheck disable=SC2034 # Read by the sourced boat adapter's kill.
+  [ "$BACKEND" != boat ] || [ "$FORCE" != "--force" ] || FM_BOAT_DISCARD=1
   fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" \
     || endpoint_close_refusal "$ID" "$BACKEND" "$T" 1 || exit 1
 fi
@@ -4407,11 +4433,12 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
   "$STATE/$ID.review-park" "$STATE/.review-park-closed-$ID" \
   "$STATE/$ID.pr-register-timed-out" \
   "$STATE/.$ID.branch-outcome-index" "$STATE/.parked-gate-wake-$ID" \
-  "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
+  "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" \
+  "$STATE/$ID.boat-sync"
 # kiro's per-task home is a directory (its relocated KIRO_HOME holds the hook
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.
-rm -rf "$STATE/$ID.kiro-home"
+rm -rf "$STATE/$ID.kiro-home" "$STATE/.$ID.boat-sync.lock"
 # The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the
 # retired endpoint; teardown only runs after landing is confirmed, so any
 # leftover unhandled steer here is moot rather than unlanded work.

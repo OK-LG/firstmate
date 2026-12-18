@@ -139,11 +139,11 @@
 #   then tmux.
 #   Spawn-capable backends are the reference tmux adapter, verified herdr
 #   adapter, and experimental zellij, orca, cmux, paseo, rex, t3code, tern,
-#   and hc adapters. Orca owns both the task worktree and terminal, so ship/scout Orca
+#   hc, and boat adapters. Orca owns both the task worktree and terminal, so ship/scout Orca
 #   spawns do not run treehouse get; cmux, paseo, rex, tern, and hc are session
 #   providers only, exactly like herdr/zellij, so they do. Auto-detected herdr
 #   and rex stay silent like tmux; auto-detected cmux and Herdr-app-driven hc
-#   print a loud stderr notice; zellij, orca, paseo, t3code, and tern are never
+#   print a loud stderr notice; zellij, orca, paseo, t3code, tern, and boat are never
 #   auto-detected (the paseo and tern markers, like bare hc markers, leak into
 #   every descendant process). An app-detected hc also records its signal in
 #   meta's backend_detect= line.
@@ -151,8 +151,9 @@
 #   top-level shell into it, because a restart restores that shell's cwd.
 #   codex-app is not a known backend yet; docs/codex-app-backend.md owns that
 #   blocked backend contract. Default tmux spawns do not write backend= to meta;
-#   absent backend= means tmux. Orca, cmux, paseo, tern, and hc do not support
-#   --secondmate spawns.
+#   absent backend= means tmux. Orca, cmux, paseo, tern, hc, and boat do not support
+#   --secondmate spawns. A boat ship or scout runs with its only task copy in a
+#   fresh boat.dev VM and takes no treehouse slot (docs/boat-backend.md).
 #   A rex crewmate or scout opens one tab in the Rex session the launching
 #   firstmate runs in when it runs directly inside Rex, otherwise in its home's
 #   own Rex session; a --secondmate launch opens its tab in that secondmate
@@ -2631,10 +2632,22 @@ if [ "$RELAUNCH" -eq 1 ]; then
     fi
   fi
   RELAUNCH_WT=$(fm_meta_get "$RELAUNCH_META" worktree)
-  [ -n "$RELAUNCH_WT" ] && [ -d "$RELAUNCH_WT" ] || {
-    echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in" >&2
-    exit 1
-  }
+  # A boat task's only copy is inside its VM; bin/fm-boat.sh relaunch proves
+  # the VM still runs before it starts anything there.
+  if [ "$BACKEND" = boat ]; then
+    case "$RELAUNCH_WT" in
+      boat://bx_*/*) ;;
+      *)
+        echo "error: task $ID's recorded copy '${RELAUNCH_WT:-none}' is not a boat copy path; refusing to relaunch" >&2
+        exit 1
+        ;;
+    esac
+  else
+    [ -n "$RELAUNCH_WT" ] && [ -d "$RELAUNCH_WT" ] || {
+      echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in" >&2
+      exit 1
+    }
+  fi
   if [ "$KIND" = secondmate ]; then
     FIRSTMATE_HOME=$(fm_meta_get "$RELAUNCH_META" home)
     [ -n "$FIRSTMATE_HOME" ] || FIRSTMATE_HOME=$RELAUNCH_WT
@@ -5110,6 +5123,139 @@ fi
 if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
   echo "error: task $ID has a pending authoritative backlog close at $STATE/$ID.backlog-close; finish or repair that close before dispatching a new worker" >&2
   exit 1
+fi
+
+# A boat worker runs with its only task copy in its own boat.dev VM
+# (bin/fm-boat.sh owns the launch; docs/boat-backend.md the contract). No
+# local worktree, pane, trust record or harness wiring is created, so this
+# branch publishes the record and commits the backlog transition itself, and
+# every refusal - including a quota, billing or login refusal from the VM -
+# stops the spawn with its reason and never falls back to a local copy.
+spawn_boat_dispatch() {
+  local base flags label out vm wt env account rel_flag=launch
+  case "$KIND" in ship | scout) ;; *)
+    echo "error: the boat backend runs ship and scout workers only" >&2
+    exit 1
+    ;;
+  esac
+  if [ "$KIND" = ship ] && [ "$MODE" != direct-PR ]; then
+    echo "error: the boat backend ships only in direct-PR mode: $MODE needs a local copy (local-only) or the no-mistakes daemon (no-mistakes), and a boat VM provides neither; refusing rather than falling back to a local copy" >&2
+    exit 1
+  fi
+  [ "$RAW_LAUNCH" = 0 ] || {
+    echo "error: the boat backend launches only its verified claude and codex commands, not a raw launch command" >&2
+    exit 1
+  }
+  if [ "$RELAUNCH" -eq 0 ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
+    echo "error: task $ID already has a record at $STATE/$ID.meta; refusing a duplicate boat launch" >&2
+    exit 1
+  fi
+  base=$BASE_BRANCH
+  [ -n "$base" ] || base=$(default_branch "$PROJ_ABS") || {
+    echo "error: cannot resolve the default branch of $PROJ_ABS to clone in the VM; pass --base-branch" >&2
+    exit 1
+  }
+  STATE_REAL=$(cd "$STATE" && pwd -P) || exit 1
+  BUSY_GEN=
+  if [ "$HARNESS" = claude ]; then
+    BUSY_GEN=$("$FM_ROOT/bin/fm-busy-event.sh" arm "$STATE_REAL" "$ID") || {
+      echo "error: failed to arm the busy-state contract for $ID" >&2
+      exit 1
+    }
+  fi
+  flags="$(model_flag_for_harness "$HARNESS" "$MODEL" "")$(effort_flag_for_harness "$HARNESS" "$EFFORT" "$MODEL" "") " || exit 1
+  [ "$HARNESS" != codex ] || flags="$flags$CODEX_APPROVAL_FLAG "
+  label="boat-$(date +%s)-$RANDOM"
+  [ "$RELAUNCH" -eq 0 ] || rel_flag=relaunch
+  if ! out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" FM_DATA_OVERRIDE="$DATA" \
+    "$FM_ROOT/bin/fm-boat.sh" "$rel_flag" "$ID" --kind "$KIND" --harness "$HARNESS" \
+    --project "$PROJ_ABS" --base "$base" --brief "$BRIEF" --label "$label" \
+    --launch-flags "$flags" --claude-perm-flag "$CLAUDE_PERM_FLAG" \
+    --claude-statement "$(spawn_claude_task_channel_statement)"); then
+    [ -z "$BUSY_GEN" ] || [ "$RELAUNCH" -eq 1 ] \
+      || "$FM_ROOT/bin/fm-busy-event.sh" retire "$STATE_REAL" "$ID" --gen "$BUSY_GEN" >/dev/null 2>&1 || true
+    echo "error: boat launch of $ID refused; nothing falls back to a local copy" >&2
+    exit 1
+  fi
+  vm=$(printf '%s\n' "$out" | sed -n 's/^vm=//p' | tail -1)
+  wt=$(printf '%s\n' "$out" | sed -n 's/^worktree=//p' | tail -1)
+  env=$(printf '%s\n' "$out" | sed -n 's/^environment=//p' | tail -1)
+  account=$(printf '%s\n' "$out" | sed -n 's/^account=//p' | tail -1)
+  T="$vm:fm-$ID"
+  WT=$wt
+  SPAWN_GEN="s$(date +%s).${BASHPID:-$$}.$RANDOM"
+  SPAWN_META_TMP="$STATE/.$ID.meta.boat.${BASHPID:-$$}"
+  {
+    echo "window=$T"
+    echo "endpoint_task_id=$ID"
+    echo "worktree=$WT"
+    echo "project=$PROJ_ABS"
+    echo "harness=$HARNESS"
+    case "$HARNESS" in
+      claude) echo "approval_mode=$CLAUDE_PERMISSION_MODE" ;;
+      codex) echo "approval_mode=$CODEX_APPROVAL_MODE" ;;
+    esac
+    echo "kind=$KIND"
+    [ -z "$MODE" ] || echo "mode=$MODE"
+    [ -z "$YOLO" ] || echo "yolo=$YOLO"
+    [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"
+    echo "base_branch=$base"
+    [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+    [ -z "$CLOSES" ] || echo "closes=$CLOSES"
+    echo "model=${MODEL:-default}"
+    echo "effort=${EFFORT:-default}"
+    [ -z "$DISPATCH_OVERRIDE" ] || printf 'dispatch_override=%s\n' "$DISPATCH_OVERRIDE"
+    [ -z "$BUSY_GEN" ] || echo "busy_gen=$BUSY_GEN"
+    echo "spawn_gen=$SPAWN_GEN"
+    echo "backend=boat"
+    echo "boat_vm=$vm"
+    echo "boat_environment=$env"
+    echo "boat_account=$account"
+    if [ "$SPAWN_CONTROL_PARENT" = 1 ] && [ -n "${FM_CONTROL_RELAUNCH_TX:-}" ]; then
+      echo "control_relaunch_tx=$FM_CONTROL_RELAUNCH_TX"
+    fi
+    # Preserved lines go last, as in the local path, so an armed pr= identity
+    # block stays last (fm_pr_metadata_identity_parse in bin/fm-pr-lib.sh).
+    if [ "$RELAUNCH" -eq 1 ]; then
+      awk -F= '
+        BEGIN {
+          split("window endpoint_task_id worktree project harness approval_mode kind mode yolo branch base_branch upstream_consent closes model effort dispatch_override busy_gen spawn_gen backend boat_vm boat_environment boat_account control_relaunch_tx", keys, " ")
+          for (i in keys) owned[keys[i]] = 1
+        }
+        !($1 in owned)
+      ' "$RELAUNCH_META"
+    fi
+  } >"$SPAWN_META_TMP" || {
+    echo "error: task record for $ID could not be prepared; boat machine $vm is running - delete it with bin/fm-boat.sh delete $ID --discard" >&2
+    exit 1
+  }
+  if [ "$RELAUNCH" -eq 0 ]; then
+    if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
+      echo "error: task record for $ID could not be published ($FM_BACKLOG_TRANSITION_ERROR); boat machine $vm is running - delete it with bin/fm-boat.sh delete $ID --discard" >&2
+      exit 1
+    fi
+    if [ "$BACKLOG_TRANSITION" = 1 ] \
+      && ! FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_atomic_transition dispatch "$STATE/$ID.meta" "$DATA" "$ID" "$STATE"; then
+      echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR); its record stays at $STATE/$ID.meta and boat machine $vm keeps running - fix the backlog by hand" >&2
+      exit 1
+    fi
+  else
+    mv -f "$SPAWN_META_TMP" "$STATE/$ID.meta" || exit 1
+  fi
+  SPAWN_META_TMP=
+  # The sync record (bin/fm-boat-lib.sh) is what makes the watcher sync this
+  # task every poll; a relaunch keeps its offsets.
+  [ -e "$STATE/$ID.boat-sync" ] || printf 'status_off=0\nbusy_off=0\nturnended=0\n' >"$STATE/$ID.boat-sync"
+  fm_lock_release "$SPAWN_META_LOCK"
+  SPAWN_META_LOCK_HELD=0
+  [ ! -e "$CONFIG/fleet-ledger" ] || [ "$RELAUNCH" -eq 1 ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$ID" "$KIND" "${PROJ_ABS##*/}" "$HARNESS" "$MODEL" || true
+  SPAWN_DELIVERY=
+  [ -z "$MODE" ] || SPAWN_DELIVERY=" mode=$MODE yolo=$YOLO"
+  echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$T worktree=$WT backend=boat account=$account"
+}
+if [ "$BACKEND" = boat ]; then
+  spawn_boat_dispatch
+  exit 0
 fi
 
 W="fm-$ID"

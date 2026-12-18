@@ -897,6 +897,27 @@ fm_dod_meta_value() {  # <meta> <key>
   grep "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2-
 }
 
+# A boat task's only copy is inside its VM, so its named head is the head the
+# last sync read there (state/<id>.boat-sync, bin/fm-boat-lib.sh owns it):
+# accepted when a remote-tracking ref in that copy contained it. The worker's
+# own push updates that ref, and the watcher syncs every poll, so the facts
+# are as fresh as the done: line they arrived with.
+fm_dod_boat_head_published() {  # <state> <id>
+  local rec="$1/$2.boat-sync" head pushed at
+  head=$(fm_dod_meta_value "$rec" head)
+  pushed=$(fm_dod_meta_value "$rec" pushed)
+  at=$(fm_dod_meta_value "$rec" synced_at)
+  if [ -z "$head" ]; then
+    printf '%s\n' "named head cannot be verified: no sync has read the boat VM copy yet"
+    return 1
+  fi
+  [ -z "$pushed" ] && {
+    printf '%s\n' "named head $head is on no remote branch of the boat VM copy as of its last sync${at:+ at $at}; push it, or wait for the next sync"
+    return 1
+  }
+  return 0
+}
+
 # Read the single owned local landing identity. Never accept rev expressions,
 # abbreviated hashes, duplicate fields, or a record with no head.
 fm_dod_local_done_head() {  # <meta>
@@ -1183,6 +1204,10 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
   if url=$(fm_dod_pr_url_from_done_note "$(status_line_note "$line")") \
     && fm_dod_recorded_pr_on_forge "$state" "$id" "$meta" "$mode" "$url"; then
     return 0
+  fi
+  if [ -n "$meta" ] && [ "$(fm_dod_meta_value "$meta" backend)" = boat ]; then
+    fm_dod_boat_head_published "${state:-${meta%/*}}" "${id:-$(basename "$meta" .meta)}"
+    return
   fi
   if [ -z "$wt" ] || [ ! -d "$wt" ]; then
     printf '%s\n' "named head cannot be verified: worktree missing"

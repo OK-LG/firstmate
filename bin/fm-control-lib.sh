@@ -496,6 +496,8 @@ fm_control_absence_recheck_applies() {  # <backend> <raw-state>
 #     There is no read available here that closes that gap, so tmux always
 #     returns `unproven` and both verbs refuse. tmux is left exactly as
 #     deadlocked as it was before this change - no worse - but deliberately.
+#   boat CAN prove it: a sandbox id is never reused and boat's 404 or ended
+#     state is its own answer about that id.
 #
 # Both control-plane callers share this one implementation so the proof cannot
 # drift into two answers for the same endpoint.
@@ -535,6 +537,17 @@ fm_control_endpoint_absence_verdict() {  # <backend> <target> [meta]
         alive) printf 'alive\t' ;;
         missing) printf 'gone\t' ;;
         *) printf 'unproven\tthe T3 server could not be reached to re-read thread %s' "$target" ;;
+      esac
+      ;;
+    boat)
+      # boat.dev never reuses a sandbox id, a 404 or an ended state is its own
+      # answer about that id, and the agent's tmux session lives only inside
+      # that VM, so a re-read proves either absence (bin/backends/boat.sh).
+      case "$(fm_backend_boat_agent_state "$target")" in
+        dead) printf 'dead\t' ;;
+        alive) printf 'alive\t' ;;
+        missing) printf 'gone\t' ;;
+        *) printf 'unproven\tboat.dev or the VM behind %s could not be read' "$target" ;;
       esac
       ;;
     *)

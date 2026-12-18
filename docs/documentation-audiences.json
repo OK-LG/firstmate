@@ -36,6 +36,7 @@
     "docs/t3code-backend.md",
     "docs/tern-backend.md",
     "docs/hc-backend.md",
+    "docs/boat-backend.md",
     "docs/remote-secondmates.md"
   ],
   "requiredOwnerPointers": [
@@ -359,6 +360,10 @@
     },
     {
       "path": "docs/hc-backend.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "docs/boat-backend.md",
       "audience": "operator-current"
     },
     {

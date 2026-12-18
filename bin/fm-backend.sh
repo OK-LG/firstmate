@@ -100,8 +100,11 @@ FM_BACKEND_CONFIG_DIR="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # codex-app remains deliberately absent; see docs/codex-app-backend.md.
 # hc is EXPERIMENTAL and spawn-capable, session-provider-only like tmux
 # (docs/hc-backend.md).
-FM_BACKEND_KNOWN="tmux herdr zellij orca cmux paseo rex t3code tern hc"
-FM_BACKEND_SPAWN="tmux herdr zellij orca cmux paseo rex t3code tern hc"
+# boat is EXPERIMENTAL and spawn-capable for ship and scout workers only: the
+# agent and its only task copy live in a fresh boat.dev VM per task
+# (docs/boat-backend.md). It is never auto-detected.
+FM_BACKEND_KNOWN="tmux herdr zellij orca cmux paseo rex t3code tern hc boat"
+FM_BACKEND_SPAWN="tmux herdr zellij orca cmux paseo rex t3code tern hc boat"
 
 # fm_backend_list_contains: whitespace-delimited membership without relying on
 # shell word splitting. fm-backend.sh is normally sourced by bash scripts, but
@@ -620,6 +623,12 @@ fm_backend_capability() {  # <backend> <cap>
       cap_secondmate=no cap_remote_secondmate=no cap_supervisor=no
       cap_required_tools='hc jq treehouse'
       ;;
+    boat)
+      cap_visible_capture=yes cap_push=no cap_keys='Escape Enter C-c C-u'
+      cap_state_verified=yes cap_exit=yes cap_relaunch=yes
+      cap_secondmate=no cap_remote_secondmate=no cap_supervisor=no
+      cap_required_tools='curl jq base64'
+      ;;
     *)
       echo "error: backend '$backend' has no capability answers (known: $FM_BACKEND_KNOWN)" >&2
       return 1
@@ -1077,6 +1086,19 @@ fm_backend_validate_task_endpoint() {  # <meta-file> <task-id>
         return 1
       fi
       ;;
+    boat)
+      [ "$binding" = "$id" ] || {
+        echo "REFUSED: boat endpoint metadata for task $id lacks an exact task binding; preserving task state." >&2
+        return 1
+      }
+      terminal=$(fm_backend_meta_exact_value "$meta" boat_vm) || terminal=
+      if [ -z "$terminal" ] || [ "$window" != "$terminal:fm-$id" ] \
+        || ! fm_backend_endpoint_atom_valid "$terminal" \
+        || [ "${worktree#boat://"$terminal"/}" = "$worktree" ]; then
+        echo "REFUSED: boat endpoint metadata for task $id is malformed or inconsistent; preserving task state." >&2
+        return 1
+      fi
+      ;;
   esac
   # shellcheck disable=SC2034 # Output globals are consumed by sourcing callers.
   FM_BACKEND_VALIDATED_BACKEND=$backend
@@ -1348,6 +1370,9 @@ fm_backend_source() {  # <name>
     hc)
       set -- fm-backend-hometag-lib.sh fm-composer-lib.sh fm-agent-process-lib.sh fm-session-lock-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh fm-cursor-lib.sh
       ;;
+    boat)
+      set -- fm-boat-lib.sh fm-backend-hometag-lib.sh fm-composer-lib.sh fm-agent-process-lib.sh fm-session-lock-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh fm-cursor-lib.sh
+      ;;
     *)
       return 1
       ;;
@@ -1428,6 +1453,13 @@ fm_backend_source() {  # <name>
         _FM_BACKEND_HC_SOURCED=1
       fi
       ;;
+    boat)
+      if [ -z "${_FM_BACKEND_BOAT_SOURCED:-}" ]; then
+        # shellcheck source=/dev/null
+        . "$adapter" || return 1
+        _FM_BACKEND_BOAT_SOURCED=1
+      fi
+      ;;
   esac
 }
 
@@ -1505,6 +1537,7 @@ fm_backend_capture() {  # <backend> <target> <lines> [expected-label]
     t3code) fm_backend_t3code_capture "$@" ;;
     tern) fm_backend_tern_capture "$@" ;;
     hc) fm_backend_hc_capture "$@" ;;
+    boat) fm_backend_boat_capture "$@" ;;
     *) echo "error: no capture implementation for backend '$backend'" >&2; return 1 ;;
   esac
 }
@@ -1571,6 +1604,7 @@ fm_backend_send_key() {  # <backend> <target> <key> [expected-label]
     t3code) fm_backend_t3code_send_key "$@" ;;
     tern) fm_backend_tern_send_key "$@" ;;
     hc) fm_backend_hc_send_key "$@" ;;
+    boat) fm_backend_boat_send_key "$@" ;;
     *) echo "error: no send-key implementation for backend '$backend'" >&2; return 1 ;;
   esac
 }
@@ -1616,6 +1650,7 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
     t3code) fm_backend_t3code_send_text_submit "$@" || rc=$? ;;
     tern) fm_backend_tern_send_text_submit "$@" || rc=$? ;;
     hc) fm_backend_hc_send_text_submit "$@" || rc=$? ;;
+    boat) fm_backend_boat_send_text_submit "$@" || rc=$? ;;
     *) echo "error: no send-text implementation for backend '$backend'" >&2; rc=1 ;;
   esac
   fm_composer_dialog_sink_release
@@ -1653,6 +1688,7 @@ fm_backend_kill() {  # <backend> <target>
     t3code) fm_backend_t3code_kill "$1" ;;
     tern) fm_backend_tern_kill "$@" ;;
     hc) fm_backend_hc_kill "$@" ;;
+    boat) fm_backend_boat_kill "$@" ;;
     *) echo "error: no kill implementation for backend '$backend'" >&2; return 1 ;;
   esac
 }
@@ -1694,6 +1730,7 @@ fm_backend_busy_state() {  # <backend> <target>
     t3code) fm_backend_t3code_busy_state "$@" ;;
     tern) fm_backend_tern_busy_state "$@" ;;
     hc) fm_backend_hc_busy_state "$@" ;;
+    boat) fm_backend_boat_busy_state "$@" ;;
     *) printf 'unknown' ;;
   esac
 }
@@ -1725,6 +1762,7 @@ fm_backend_composer_state() {  # <backend> <target> [expected-label] -> empty|pe
     t3code) fm_backend_t3code_composer_state "$@" ;;
     tern) fm_backend_tern_composer_state "$@" ;;
     hc) fm_backend_hc_composer_state "$@" ;;
+    boat) fm_backend_boat_composer_state "$@" ;;
     *) printf 'unknown' ;;
   esac
 }
@@ -1733,7 +1771,7 @@ fm_backend_composer_state() {  # <backend> <target> [expected-label] -> empty|pe
 # through the same capture AND the same capability descriptor its composer
 # classifier uses wherever the adapter has them (herdr's full visible viewport,
 # tmux's styled visible pane, zellij's styled screen dump, rex's styled derived
-# viewport with its cursor), so a caller comparing composer text never reads a
+# viewport with its cursor, boat's styled tmux pane read inside its VM), so a caller comparing composer text never reads a
 # different screen than the verdict did - on a styled capture a harness's dim
 # ghost hint is ghost text, while the same rows read plain are
 # indistinguishable from typed input. The remaining backends (cmux, orca,
@@ -1751,6 +1789,7 @@ fm_backend_composer_content() {  # <backend> <target> [expected-label]
       ;;
     zellij) fm_backend_zellij_composer_content "$target" "$label" ;;
     rex) fm_backend_rex_composer_content "$target" ;;
+    boat) fm_backend_boat_composer_content "$target" "$label" ;;
     *)
       cap=$(fm_backend_capture "$backend" "$target" "$FM_COMPOSER_CAPTURE_LINES" "$label" 2>/dev/null) || return 1
       fm_composer_extract_selected_content styled=0 "$cap"
@@ -1837,6 +1876,10 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label]
       fm_backend_source hc || return 1
       fm_backend_hc_target_ready "$target" "$expected_label"
       ;;
+    boat)
+      fm_backend_source boat || return 1
+      fm_backend_boat_target_exists "$target" "$expected_label"
+      ;;
     *)
       return 1
       ;;
@@ -1883,6 +1926,7 @@ fm_backend_agent_state() {  # <backend> <target>
     t3code) fm_backend_t3code_agent_state "$target" ;;
     tern) fm_backend_tern_agent_state "$target" ;;
     hc) fm_backend_hc_agent_state "$target" ;;
+    boat) fm_backend_boat_agent_state "$target" ;;
     *) printf 'unverified' ;;
   esac
 }
@@ -2014,6 +2058,7 @@ fm_backend_runtime_check() {  # <backend>
   case "$1" in
     orca) fm_backend_orca_runtime_check ;;
     t3code) fm_backend_t3code_runtime_check ;;
+    boat) fm_backend_boat_runtime_check ;;
     *) return 0 ;;
   esac
 }
@@ -2022,6 +2067,7 @@ fm_backend_validate_harness() {  # <backend> <harness>
   fm_backend_source "$1" || return 1
   case "$1" in
     t3code) fm_backend_t3code_validate_harness "$2" ;;
+    boat) fm_backend_boat_validate_harness "$2" ;;
     *) return 0 ;;
   esac
 }

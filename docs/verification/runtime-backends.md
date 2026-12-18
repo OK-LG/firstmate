@@ -4114,3 +4114,46 @@ Real Herdr.app exercise on 2026-11-02: the official herdr-app 0.1.11 bundle (sha
 - A spawn with a real harness rather than the stand-in.
 - `send --wait`'s `started`/`working` proof against a real status-reporting harness; the lab run covered a non-reporting shell, whose verdict falls to the composer screen.
 - Native `status.state` reported by a real harness launched through `bin/fm-spawn.sh`.
+
+## Boat
+
+Measured on 2026-12-18 on Linux against the live boat.dev v1 API, with fresh machines that each test deleted again.
+Environment names and account ids are replaced by placeholders.
+
+### Machine facts the adapter depends on
+
+| Probe | Result |
+| --- | --- |
+| A fresh machine created with `snapshots: false` and no `from` snapshot | User `user`, `HOME=/home/user`, passwordless sudo; tmux 3.4, git, gh 2.97 logged in through the environment's `GH_TOKEN`, codex-cli 0.179.0, Claude Code 2.1.352, node 24 and jq installed; no no-mistakes and no treehouse. |
+| Model logins in a machine whose credential profile has the AI proxy on | Claude through `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL` pointing at the proxy; Codex through a placeholder `~/.codex/auth.json`. |
+| `POST /sandboxes/<id>/commands` with `timeoutSeconds: 900` | `400 invalid_timeout`: "timeoutSeconds must be an integer between 1 and 600."; `fm_boat_exec` now caps every command at 600 seconds. |
+| `DELETE /sandboxes/<id>` with `X-Ascii-Confirm-Delete: <id>`, then `GET /sandboxes/<id>` | The GET answers 404, which the absence proof reads as gone. |
+
+### Live guard runs
+
+```sh
+FM_BOAT_LIVE=1 FM_BOAT_LIVE_CONFIG=<config dir> FM_BOAT_LIVE_ENV=<home>/config/boat.env \
+  FM_BOAT_LIVE_PROJECT=<GitHub clone> FM_BOAT_LIVE_HARNESS=claude tests/fm-backend-boat-live-e2e.test.sh
+```
+
+```text
+# spawn: error: the agent cannot work on this machine: ⎿  You've hit your weekly limit · resets Dec 22, 11pm (UTC) (machine <id> deleted)
+# spawn: error: boat launch of <task> refused; nothing falls back to a local copy
+ok - the refused launch named the usage limit and left no machine
+skip: live: the allowed claude account has no model quota: ...
+```
+
+The same command with `FM_BOAT_LIVE_HARNESS=codex`:
+
+```text
+# spawn: error: the agent cannot work on this machine: Error: account/read failed: account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603) (machine <id> deleted)
+not ok - boat launch of <task> failed (exit 1)
+```
+
+Both runs created the machine, cloned the project at its default branch, started the harness in the task's tmux session, refused on the harness's own screen line, and deleted the machine; a listing afterwards showed no machine with the `managed-by=firstmate` label.
+Forcing an https `chatgpt_base_url` in the machine only changes the Codex error to `workspace routing discovery timed out`.
+
+### Not verified
+
+- A worker writing its report on a live machine: every allowed account was at its usage limit on 2026-12-18.
+- A relaunch into a live machine, and a ship's push and landed-work test against GitHub.

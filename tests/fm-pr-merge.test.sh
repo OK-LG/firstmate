@@ -846,6 +846,67 @@ test_verified_merge_records_pr_and_head() {
   pass "fm-pr-merge records pr= and pr_head= for a verified GitHub merge"
 }
 
+# A boat task (docs/boat-backend.md) has no local copy: its worktree= names the
+# copy inside its VM. A passing boat review is merged through its own task record
+# like a local review, and the merge records pr= and pr_head= read from the forge
+# by the PR URL. A boat ship's merge re-record is accepted from its last synced
+# VM facts (state/<id>.boat-sync), and refused while they show the head unpushed.
+test_boat_task_records_merge_like_a_local_task() {
+  local case_dir rc head=4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b
+  case_dir=$(make_case boat-review)
+  fm_write_meta "$case_dir/state/task-x1.meta" \
+    "window=bx_fake1:fm-task-x1" \
+    "worktree=boat://bx_fake1/home/user/work/repo" \
+    "project=$case_dir/project" \
+    "kind=scout" \
+    "backend=boat" \
+    "boat_vm=bx_fake1"
+  add_gh_mocks "$case_dir" "$head"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/9 \
+    --expected-head "$head" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "boat-review: the merge should succeed: $(cat "$case_dir/stderr")"
+  assert_grep 'pr=https://github.com/example/repo/pull/9' "$case_dir/state/task-x1.meta" \
+    "boat-review: pr= was not recorded"
+  assert_grep "pr_head=$head" "$case_dir/state/task-x1.meta" \
+    "boat-review: pr_head= was not read from the forge by URL"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+
+  case_dir=$(make_case boat-ship)
+  fm_write_meta "$case_dir/state/task-x1.meta" \
+    "window=bx_fake2:fm-task-x1" \
+    "worktree=boat://bx_fake2/home/user/work/repo" \
+    "project=$case_dir/project" \
+    "kind=ship" \
+    "mode=direct-PR" \
+    "backend=boat" \
+    "boat_vm=bx_fake2"
+  add_gh_mocks "$case_dir" "$head"
+  printf '%s\n' "head=$head" 'pushed=' 'synced_at=1797000000' > "$case_dir/state/task-x1.boat-sync"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/9 \
+    --expected-head "$head" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "boat-ship: an unpushed synced head refuses the merge"
+  assert_grep 'is on no remote branch of the boat VM copy' "$case_dir/stderr" \
+    "boat-ship: the refusal names the unpushed VM head"
+  if grep -F 'pr merge' "$case_dir/gh.log" >/dev/null; then fail "boat-ship: merged while the VM head was unpushed"; fi
+  printf '%s\n' "head=$head" 'pushed=origin/fm/task-x1' 'synced_at=1797000060' > "$case_dir/state/task-x1.boat-sync"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/9 \
+    --expected-head "$head" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "boat-ship: a pushed synced head merges: $(cat "$case_dir/stderr")"
+  assert_grep "pr_head=$head" "$case_dir/state/task-x1.meta" \
+    "boat-ship: pr_head= was not recorded"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  pass "fm-pr-merge: a boat review and a pushed boat ship merge through their own task records, which gain pr= and pr_head="
+}
+
 # The forge call is the point of no return: once gh-axi has merged, nothing this
 # script does afterwards can un-merge it. Proving pr= is already in the task's
 # meta at that moment is what makes a later failure unable to lose the merge.
@@ -3574,6 +3635,7 @@ test_github_agreeing_queue_rules_keep_retry_guidance
 test_github_conflicting_queue_rules_report_ambiguity
 test_reviewed_head_binding
 test_verified_merge_records_pr_and_head
+test_boat_task_records_merge_like_a_local_task
 test_pr_metadata_is_recorded_before_the_forge_call
 test_merge_failure_propagates_after_recording
 test_github_open_unqueued_outcome_refuses

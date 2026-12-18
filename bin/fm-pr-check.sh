@@ -352,13 +352,20 @@ fi
 # bin/fm-pr-merge.sh reads a GitLab or Forgejo head live at merge time for the
 # same reason, and treats a recorded value that disagrees as stale rather than
 # authoritative.
+# A boat task (docs/boat-backend.md) has no local copy: its worktree= names the
+# copy inside its VM, so its head is read by the full PR URL alone, and a boat
+# ship or review records the same pr= and pr_head= a local one does.
 WT=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
+TASK_BACKEND=$(grep '^backend=' "$META" | tail -1 | cut -d= -f2- || true)
 PR_HEAD=
-if [ "$PROVIDER" = github ] && [ -n "$WT" ] && [ -d "$WT" ] && command -v gh >/dev/null 2>&1; then
-  if REMOTE_HEAD=$(cd "$WT" && gh pr view "$URL" --json headRefOid -q .headRefOid 2>/dev/null) \
-    && fm_pr_head_valid "$REMOTE_HEAD"; then
-    PR_HEAD=$REMOTE_HEAD
+if [ "$PROVIDER" = github ] && command -v gh >/dev/null 2>&1; then
+  REMOTE_HEAD=
+  if [ -n "$WT" ] && [ -d "$WT" ]; then
+    REMOTE_HEAD=$(cd "$WT" && gh pr view "$URL" --json headRefOid -q .headRefOid 2>/dev/null) || REMOTE_HEAD=
+  elif [ "$TASK_BACKEND" = boat ]; then
+    REMOTE_HEAD=$(gh pr view "$URL" --json headRefOid -q .headRefOid 2>/dev/null) || REMOTE_HEAD=
   fi
+  ! fm_pr_head_valid "$REMOTE_HEAD" || PR_HEAD=$REMOTE_HEAD
 fi
 
 MODE=$(grep '^mode=' "$META" | tail -1 | cut -d= -f2- || true)

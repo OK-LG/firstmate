@@ -316,7 +316,10 @@ REMOTE_HOST=$(meta_value remote_host)
 # A torn-down (or never-created) worktree has no current state to read. A
 # remote secondmate's recorded worktree is a path on ITS host, so the local
 # probe proves nothing for it - the remote arm below reads the true source.
-if [ -z "$REMOTE_HOST" ] && { [ -z "$WT" ] || [ ! -d "$WT" ]; }; then
+# A boat task's copy lives in its VM (bin/fm-boat-lib.sh): the pane and the
+# synced status log answer for it below, never a local directory probe.
+if [ -z "$REMOTE_HOST" ] && [ "$(fm_backend_of_meta "$META")" != boat ] \
+  && { [ -z "$WT" ] || [ ! -d "$WT" ]; }; then
   emit unknown none "worktree gone (torn down?)"
 fi
 
