@@ -1,0 +1,4 @@
+# kind=ship harness=codex project=01MA5FVD88S3SP2WX42K6NGZG5 task=boatlive1797631043
+# spawn: error: boat does not launch codex: interactive Codex does not start on the boat AI proxy: `account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)`
+# the codex launch refused with the boat AI proxy error before creating a machine
+skip: live: boat does not launch codex: interactive Codex does not start on the boat AI proxy; the launch refused before creating a machine

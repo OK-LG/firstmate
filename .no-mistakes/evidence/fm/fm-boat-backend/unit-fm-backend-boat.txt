@@ -1,0 +1,20 @@
+1..14
+ok - fm-spawn --backend boat: scout starts on a fresh labelled machine, clone at base, brief placed, key kept home
+ok - fm-boat.sh sync: status lines, busy events and the report reach the home once
+ok - fm-send: a boat steer lands in the VM inbox, rings the doorbell, and its acknowledgement syncs home
+ok - fm-peek: shows the boat agent's screen
+ok - fm-control: interrupt, exit and relaunch work on a boat task inside its own machine
+ok - fm-teardown: a boat scout's report is synced home before the gate, then the machine is deleted
+ok - boat launch refusals: account, proxy, billing, spend, token, login, usage limit, exit and mode each name their reason and leave no machine or record
+ok - boat ship: an unpushed VM commit reads blocked and its cleanup is refused; once pushed the done line is accepted and the machine deleted
+ok - fm-boat.sh delete: refuses unlanded work, deletes only with the explicit --discard
+ok - fm-boat.sh sweep: lists orphaned machines; --delete removes an empty one and keeps one holding unpushed work
+ok - boat codex: spawn and launcher refuse with the boat AI proxy error before any machine starts
+ok - boat allowances: a missing or non-positive max_live, daily_stop_usd or ttl_hours refuses by name before any machine, and doctor names it
+ok - fm-boat.sh sync: a done line reaches the home only with its report and the facts read after it
+ok - fm-boat.sh launch: the home-wide create lock holds two concurrent launches to max_live
+FM_TEST_COMPLETE
+
+real	1m41.314s
+user	0m26.777s
+sys	1m11.910s

@@ -1,0 +1,45 @@
+## Scenario A: doctor with config/boat lacking all three allowances
+FAIL: config/boat has no max_live (required, no default)
+FAIL: config/boat has no ttl_hours (required, no default)
+FAIL: config/boat has no daily_stop_usd (required, no default)
+ok: API key in config/boat.env
+ok: config/boat-allowed-accounts
+refused: lab-placeholder/claude - boat environment 'lab-placeholder' does not exist exactly once
+refused: codex - boat does not launch codex: interactive Codex does not start on the boat AI proxy: `account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)`
+ok: 0 machines of this home exist (config/boat max_live=none)
+ok: boat spend today USD 49.850355 (config/boat daily_stop_usd=none)
+exit=1
+
+## Scenario B: claude ship launch, config/boat has max_live and daily_stop_usd but no ttl_hours
+warning: <lab>/home/data/labttl1344994/launch-brief.md records no ship branch; defaulting to legacy branch fm/labttl1344994
+warning: <lab>/home/data/labttl1344994/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode direct-PR - confirm its definition of done matches
+notice: labttl1344994 ships mode=direct-PR while the standing posture for firstmate is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: config/boat has no ttl_hours (required, no default)
+error: boat launch of labttl1344994 refused; nothing falls back to a local copy
+exit=1
+boat.dev listing: no machine labelled labttl1344994 (home has 0 machines)
+no task record left
+
+## Scenario C: claude scout launch, ttl_hours=0 (not positive)
+error: config/boat ttl_hours '0' is not a positive whole number
+error: boat launch of labzero1344994 refused; nothing falls back to a local copy
+exit=1
+boat.dev listing: no machine labelled labzero1344994 (home has 0 machines)
+
+## Scenario D: all allowances valid, environment unknown to boat.dev -> refuse, no local fallback
+warning: <lab>/home/data/labenv1344994/launch-brief.md records no ship branch; defaulting to legacy branch fm/labenv1344994
+warning: <lab>/home/data/labenv1344994/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode direct-PR - confirm its definition of done matches
+notice: labenv1344994 ships mode=direct-PR while the standing posture for firstmate is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: boat environment 'lab-placeholder' does not exist exactly once
+error: boat launch of labenv1344994 refused; nothing falls back to a local copy
+exit=1
+boat.dev listing: no machine labelled labenv1344994 (home has 0 machines)
+
+## Scenario E: ship with delivery mode no-mistakes on boat -> refuse before any machine
+warning: <lab>/home/data/labnm1344994/launch-brief.md records no ship branch; defaulting to legacy branch fm/labnm1344994
+warning: <lab>/home/data/labnm1344994/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: the boat backend ships only in direct-PR mode: no-mistakes needs a local copy (local-only) or the no-mistakes daemon (no-mistakes), and a boat VM provides neither; refusing rather than falling back to a local copy
+exit=1
+boat.dev listing: no machine labelled labnm1344994 (home has 0 machines)
+local worktrees created: 0
+## FM_HOME-key check: key text present in any output? (see grep below)
