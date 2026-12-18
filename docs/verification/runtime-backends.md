@@ -4178,6 +4178,9 @@ not ok - boat launch of <task> failed (exit 1)
 Both refused runs created the machine, cloned the project at its default branch, started the harness in the task's tmux session, refused on the harness's own screen line, and deleted the machine.
 Forcing an https `chatgpt_base_url` in the machine only changes the Codex error to `workspace routing discovery timed out`.
 
+The backend now refuses a Codex launch before machine creation: its harness check and `bin/fm-boat.sh launch` and `relaunch` refuse `codex` with this recorded proxy error, so no machine is created.
+The live guard with `FM_BOAT_LIVE_HARNESS=codex` expects that refusal, proves that no machine carries the run's task label, and ends with an explicit skip that names the reason.
+
 ### Not verified
 
 - A relaunch into a live machine.

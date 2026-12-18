@@ -28,18 +28,19 @@
 #   fm-home/state/<id>.status       the worker's status log
 #   fm-home/state/<id>.inbox/       the steering inbox, pushed from this home
 #   fm-home/state/<id>.boat-busy    busy events from the harness hooks
-#   fm-home/state/<id>.turn-ended   the harness turn-end notification
 #   fm-home/state/operational-inbox the launch-brief record
 #   fm-home/data/<id>/              the worker's task material (report.md)
 # The worker's launch brief names these paths: every occurrence of this home's
 # own path is rewritten to fm-home, so the brief's commands keep working.
 #
-# Sync (fm_boat_sync) pulls status bytes, busy events, the turn-end
-# notification, inbox acknowledgements, task material and the copy's head
-# facts in one VM command, then pushes unsent steering messages. Its
-# per-task record is state/<id>.boat-sync (key=value, atomically replaced):
+# Sync (fm_boat_sync) reads status bytes, busy events, inbox
+# acknowledgements, the task material list and the copy's head facts in one
+# VM command, status bytes first. At home it pulls the task material and
+# records the facts before it appends the status lines, so a done: line never
+# arrives before the report or the facts read after it. Then it pushes unsent
+# steering messages. Its per-task record is state/<id>.boat-sync (key=value,
+# atomically replaced):
 #   status_off busy_off   byte offsets already consumed in the VM files
-#   turnended             the VM turn-end mtime already mirrored
 #   head branch dirty pushed synced_at   the copy's facts at the last sync
 #   data.<path>=<size>:<mtime>           task material already pulled
 #
@@ -56,8 +57,12 @@ FM_BOAT_LOGIN_TIMEOUT=${FM_BOAT_LOGIN_TIMEOUT:-120}
 FM_BOAT_POLL=${FM_BOAT_POLL:-3}
 # Largest single task-material file a sync pulls, in bytes.
 FM_BOAT_DATA_MAX=${FM_BOAT_DATA_MAX:-4194304}
-# The model credentials each supported harness uses through the boat AI proxy.
+# The model credentials an allow-list entry may name. Only claude-subscription
+# backs a harness boat launches; chatgpt-subscription entries are read but
+# never used, because Codex refuses before any machine starts.
 FM_BOAT_CREDENTIALS='chatgpt-subscription claude-subscription'
+# shellcheck disable=SC2034,SC2016 # Public vocabulary; the backticks are literal.
+FM_BOAT_CODEX_REFUSAL='boat does not launch codex: interactive Codex does not start on the boat AI proxy: `account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)`'
 # Sandbox states boat.dev reports for a machine that no longer exists, and for
 # one that exists but no longer runs (its disk may still hold work).
 FM_BOAT_GONE_STATES='archived deleted'
@@ -145,10 +150,35 @@ fm_boat_conf_get() {  # <key> [default]
   if [ -n "$value" ]; then printf '%s' "$value"; else printf '%s' "$default"; fi
 }
 
-fm_boat_conf_uint() {  # <key> <default>
-  local v
-  v=$(fm_boat_conf_get "$1" "$2")
-  case "$v" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$v" ;; esac
+# The allowances a launch spends against. Each is required in config/boat
+# and has no default.
+# shellcheck disable=SC2034 # Public library vocabulary for sourcing callers.
+FM_BOAT_ALLOWANCES='max_live ttl_hours daily_stop_usd'
+
+# fm_boat_conf_allowance: the required positive value of one allowance in
+# FM_BOAT_CONF_VALUE; max_live and ttl_hours are whole numbers, daily_stop_usd
+# may carry cents. A missing or invalid value refuses with FM_BOAT_ERROR.
+fm_boat_conf_allowance() {  # <key>
+  local key=$1 v
+  FM_BOAT_CONF_VALUE=
+  v=$(fm_boat_conf_get "$key")
+  [ -n "$v" ] || { FM_BOAT_ERROR="config/boat has no $key (required, no default)"; return 1; }
+  case "$key" in
+    daily_stop_usd)
+      if ! printf '%s' "$v" | grep -Eq '^[0-9]+(\.[0-9]+)?$' \
+        || ! awk -v n="$v" 'BEGIN { exit !(n + 0 > 0) }'; then
+        FM_BOAT_ERROR="config/boat $key '$v' is not a positive number"
+        return 1
+      fi
+      ;;
+    *)
+      case "$v" in *[!0-9]*) FM_BOAT_ERROR="config/boat $key '$v' is not a positive whole number"; return 1 ;; esac
+      [ "$((10#$v))" -gt 0 ] || { FM_BOAT_ERROR="config/boat $key '$v' is not a positive whole number"; return 1; }
+      v=$((10#$v))
+      ;;
+  esac
+  # shellcheck disable=SC2034 # Result global read by the caller.
+  FM_BOAT_CONF_VALUE=$v
 }
 
 # fm_boat_environment_for: the boat environment a task starts in. A scout (an
@@ -243,7 +273,6 @@ fm_boat_allowed_accounts() {
 # fm_boat_harness_credential: the boat credential a harness logs in with.
 fm_boat_harness_credential() {  # <harness>
   case "$1" in
-    codex) printf 'chatgpt-subscription' ;;
     claude) printf 'claude-subscription' ;;
     *) return 1 ;;
   esac
@@ -385,7 +414,7 @@ fm_boat_put_file() {  # <vm> <remote-path> <local-file> [mode]
 fm_boat_accounts_check() {  # <environment> <harness>
   local environment=$1 harness=$2 cred allowed envs env_json profile_id profiles profile proxy accounts active count
   FM_BOAT_ACCOUNT=
-  cred=$(fm_boat_harness_credential "$harness") || { FM_BOAT_ERROR="harness $harness has no boat credential (boat runs codex or claude)"; return 1; }
+  cred=$(fm_boat_harness_credential "$harness") || { FM_BOAT_ERROR="harness $harness has no boat credential (boat runs claude only)"; return 1; }
   fm_boat_allowed_accounts || return 1
   allowed=$FM_BOAT_ALLOWED
   if ! printf '%s' "$allowed" | grep -q "^$cred:"; then
@@ -592,11 +621,13 @@ fm_boat_sync_get() {  # <id> <key>
   fm_boat_meta_get "$(fm_boat_sync_record "$1")" "$2"
 }
 
-# fm_boat_sync_lock: a per-task mkdir lock. A holder whose pid is gone, or a
-# lock older than 600 seconds, is broken. <wait>=0 tries once.
-fm_boat_sync_lock() {  # <id> [wait-seconds]
+# fm_boat_lock: an mkdir lock named <name> in the state directory. A holder
+# whose pid is gone, or a lock older than 600 seconds, is broken. <wait>=0
+# tries once. The sync takes .<id>.boat-sync.lock per task; a launch takes
+# .boat-create.lock around the live-machine count and the machine create.
+fm_boat_lock() {  # <name> [wait-seconds]
   local dir pid deadline age now
-  dir="$(fm_boat_state_dir)/.$1.boat-sync.lock"
+  dir="$(fm_boat_state_dir)/$1"
   deadline=$((SECONDS + ${2:-60}))
   while ! mkdir "$dir" 2>/dev/null; do
     pid=$(cat "$dir/pid" 2>/dev/null || true)
@@ -612,8 +643,8 @@ fm_boat_sync_lock() {  # <id> [wait-seconds]
   printf '%s' "${BASHPID:-$$}" > "$dir/pid"
 }
 
-fm_boat_sync_unlock() {  # <id>
-  rm -rf "$(fm_boat_state_dir)/.$1.boat-sync.lock"
+fm_boat_unlock() {  # <name>
+  rm -rf "$(fm_boat_state_dir)/${1:?}"
 }
 
 # fm_boat_sync: one sync round for task <id> (see the header). <mode> full
@@ -621,15 +652,15 @@ fm_boat_sync_unlock() {  # <id>
 # FM_BOAT_ERROR when the VM could not be read; partial progress is kept.
 fm_boat_sync() {  # <id> [full|push] [lock-wait-seconds]
   local id=$1 mode=${2:-full} rc=0
-  fm_boat_sync_lock "$id" "${3:-60}" || { FM_BOAT_ERROR="another sync of $id holds its lock"; return 1; }
+  fm_boat_lock ".$id.boat-sync.lock" "${3:-60}" || { FM_BOAT_ERROR="another sync of $id holds its lock"; return 1; }
   _fm_boat_sync_locked "$id" "$mode" || rc=1
-  fm_boat_sync_unlock "$id"
+  fm_boat_unlock ".$id.boat-sync.lock"
   return "$rc"
 }
 
 _fm_boat_sync_locked() {  # <id> <mode>
-  local id=$1 mode=$2 state data meta vm repo rec fmh status_off busy_off te_seen
-  local out line key val te status_b64 busy_b64 tmp cut gen
+  local id=$1 mode=$2 state data meta vm repo rec fmh status_off busy_off
+  local out line key val status_b64 busy_b64 tmp cut gen
   local inbox_names='' handled_names='' data_lines='' facts=''
   state=$(fm_boat_state_dir)
   data=$(fm_boat_data_dir)
@@ -642,12 +673,12 @@ _fm_boat_sync_locked() {  # <id> <mode>
   if [ "$mode" = full ]; then
     status_off=$(fm_boat_sync_get "$id" status_off); status_off=${status_off:-0}
     busy_off=$(fm_boat_sync_get "$id" busy_off); busy_off=${busy_off:-0}
-    te_seen=$(fm_boat_sync_get "$id" turnended); te_seen=${te_seen:-0}
     # shellcheck disable=SC2016  # Expanded by the VM's shell.
     out='set -u
 F='"$(fm_boat_sq "$fmh")"'; id='"$(fm_boat_sq "$id")"'; repo='"$(fm_boat_sq "$repo")"'
 S=$F/state
-echo "turnended=$(stat -c %Y "$S/$id.turn-ended" 2>/dev/null || echo 0)"
+echo "status_b64=$(tail -c +'"$((status_off + 1))"' "$S/$id.status" 2>/dev/null | head -c 1048576 | base64 -w0)"
+echo "busy_b64=$(tail -c +'"$((busy_off + 1))"' "$S/$id.boat-busy" 2>/dev/null | head -c 65536 | base64 -w0)"
 if [ -d "$S/$id.inbox" ]; then
   for f in "$S/$id.inbox"/*.msg; do [ -e "$f" ] && echo "inbox=${f##*/}"; done
   for f in "$S/$id.inbox"/handled/*.msg; do [ -e "$f" ] && echo "handled=${f##*/}"; done
@@ -661,17 +692,14 @@ if [ -n "$repo" ] && cd "$repo" 2>/dev/null; then
   echo "branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"
   echo "dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d " ")"
   [ -z "$h" ] || echo "pushed=$(git for-each-ref --contains "$h" --format="%(refname:short)" refs/remotes 2>/dev/null | head -1)"
-fi
-echo "status_b64=$(tail -c +'"$((status_off + 1))"' "$S/$id.status" 2>/dev/null | head -c 1048576 | base64 -w0)"
-echo "busy_b64=$(tail -c +'"$((busy_off + 1))"' "$S/$id.boat-busy" 2>/dev/null | head -c 65536 | base64 -w0)"'
+fi'
     fm_boat_exec_ok "$vm" "sync task $id" "$out" 60 || return 1
     out=$FM_BOAT_EXEC_OUT
-    te=0 status_b64='' busy_b64=''
+    status_b64='' busy_b64=''
     while IFS= read -r line; do
       key=${line%%=*}
       val=${line#*=}
       case "$key" in
-        turnended) te=$val ;;
         inbox) inbox_names="$inbox_names $val" ;;
         handled) handled_names="$handled_names $val" ;;
         data) data_lines="$data_lines$val
@@ -684,6 +712,14 @@ echo "busy_b64=$(tail -c +'"$((busy_off + 1))"' "$S/$id.boat-busy" 2>/dev/null |
     done <<EOF
 $out
 EOF
+    _fm_boat_pull_data "$id" "$vm" "$data" "$rec" "$data_lines" || return 1
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      _fm_boat_record_set "$rec" "${line%%=*}" "${line#*=}"
+    done <<EOF
+$facts
+EOF
+    _fm_boat_record_set "$rec" synced_at "$(date +%s)"
     # Status: append only whole lines, so a line the worker is still writing
     # is taken whole on the next round.
     if [ -n "$status_b64" ]; then
@@ -712,12 +748,6 @@ EOF
       fi
       rm -f "$tmp"
     fi
-    # Turn-end notification (codex's notify program touches the VM file).
-    case "$te" in ''|*[!0-9]*) te=0 ;; esac
-    if [ "$te" -gt "$te_seen" ]; then
-      touch "$state/$id.turn-ended" 2>/dev/null || true
-      _fm_boat_record_set "$rec" turnended "$te"
-    fi
     # Acknowledgements: a message the worker moved to handled/ in the VM is
     # moved to handled/ here, which is what the re-ring ladder reads.
     for val in $handled_names; do
@@ -727,14 +757,6 @@ EOF
         mv -f "$state/$id.inbox/$val" "$state/$id.inbox/handled/$val" 2>/dev/null || true
       fi
     done
-    _fm_boat_pull_data "$id" "$vm" "$data" "$rec" "$data_lines" || return 1
-    while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      _fm_boat_record_set "$rec" "${line%%=*}" "${line#*=}"
-    done <<EOF
-$facts
-EOF
-    _fm_boat_record_set "$rec" synced_at "$(date +%s)"
   fi
   _fm_boat_push_inbox "$id" "$vm" "$inbox_names" "$handled_names" "$mode"
 }

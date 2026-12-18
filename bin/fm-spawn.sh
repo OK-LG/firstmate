@@ -5143,7 +5143,7 @@ spawn_boat_dispatch() {
     exit 1
   fi
   [ "$RAW_LAUNCH" = 0 ] || {
-    echo "error: the boat backend launches only its verified claude and codex commands, not a raw launch command" >&2
+    echo "error: the boat backend launches only its verified claude command, not a raw launch command" >&2
     exit 1
   }
   if [ "$RELAUNCH" -eq 0 ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
@@ -5156,15 +5156,11 @@ spawn_boat_dispatch() {
     exit 1
   }
   STATE_REAL=$(cd "$STATE" && pwd -P) || exit 1
-  BUSY_GEN=
-  if [ "$HARNESS" = claude ]; then
-    BUSY_GEN=$("$FM_ROOT/bin/fm-busy-event.sh" arm "$STATE_REAL" "$ID") || {
-      echo "error: failed to arm the busy-state contract for $ID" >&2
-      exit 1
-    }
-  fi
+  BUSY_GEN=$("$FM_ROOT/bin/fm-busy-event.sh" arm "$STATE_REAL" "$ID") || {
+    echo "error: failed to arm the busy-state contract for $ID" >&2
+    exit 1
+  }
   flags="$(model_flag_for_harness "$HARNESS" "$MODEL" "")$(effort_flag_for_harness "$HARNESS" "$EFFORT" "$MODEL" "") " || exit 1
-  [ "$HARNESS" != codex ] || flags="$flags$CODEX_APPROVAL_FLAG "
   label="boat-$(date +%s)-$RANDOM"
   [ "$RELAUNCH" -eq 0 ] || rel_flag=relaunch
   if ! out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" FM_DATA_OVERRIDE="$DATA" \
@@ -5191,10 +5187,7 @@ spawn_boat_dispatch() {
     echo "worktree=$WT"
     echo "project=$PROJ_ABS"
     echo "harness=$HARNESS"
-    case "$HARNESS" in
-      claude) echo "approval_mode=$CLAUDE_PERMISSION_MODE" ;;
-      codex) echo "approval_mode=$CODEX_APPROVAL_MODE" ;;
-    esac
+    echo "approval_mode=$CLAUDE_PERMISSION_MODE"
     echo "kind=$KIND"
     [ -z "$MODE" ] || echo "mode=$MODE"
     [ -z "$YOLO" ] || echo "yolo=$YOLO"
@@ -5245,7 +5238,7 @@ spawn_boat_dispatch() {
   SPAWN_META_TMP=
   # The sync record (bin/fm-boat-lib.sh) is what makes the watcher sync this
   # task every poll; a relaunch keeps its offsets.
-  [ -e "$STATE/$ID.boat-sync" ] || printf 'status_off=0\nbusy_off=0\nturnended=0\n' >"$STATE/$ID.boat-sync"
+  [ -e "$STATE/$ID.boat-sync" ] || printf 'status_off=0\nbusy_off=0\n' >"$STATE/$ID.boat-sync"
   fm_lock_release "$SPAWN_META_LOCK"
   SPAWN_META_LOCK_HELD=0
   [ ! -e "$CONFIG/fleet-ledger" ] || [ "$RELAUNCH" -eq 1 ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$ID" "$KIND" "${PROJ_ABS##*/}" "$HARNESS" "$MODEL" || true

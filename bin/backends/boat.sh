@@ -33,8 +33,9 @@
 # shellcheck source=bin/fm-boat-lib.sh
 . "$FM_BACKEND_LIB_DIR/fm-boat-lib.sh"
 
-# The harnesses this adapter launches and classifies.
-FM_BACKEND_BOAT_HARNESSES='claude codex'
+# The harnesses this adapter launches and classifies. Codex refuses before any
+# machine starts (FM_BOAT_CODEX_REFUSAL in bin/fm-boat-lib.sh).
+FM_BACKEND_BOAT_HARNESSES='claude'
 
 # fm_backend_boat_target_ready: parse <target> and check the expected label.
 fm_backend_boat_target_ready() {  # <target> [expected-label]
@@ -291,6 +292,7 @@ fm_backend_boat_runtime_check() {
 
 fm_backend_boat_validate_harness() {  # <harness>
   fm_boat_list_has "$FM_BACKEND_BOAT_HARNESSES" "$1" && return 0
+  [ "$1" != codex ] || { echo "error: $FM_BOAT_CODEX_REFUSAL" >&2; return 1; }
   echo "error: the boat backend launches only $FM_BACKEND_BOAT_HARNESSES (got '$1')" >&2
   return 1
 }

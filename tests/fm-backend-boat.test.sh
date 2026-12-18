@@ -18,8 +18,11 @@
 # machine left behind and no local fallback; the sync of status lines, busy
 # events, inbox acknowledgements and the report; a steer through
 # bin/fm-send.sh; the agent screen through bin/fm-peek.sh; scout cleanup
-# through bin/fm-teardown.sh; and the ship landed-work refusal, its push
-# recovery, and the explicit discard.
+# through bin/fm-teardown.sh; the ship landed-work refusal, its push
+# recovery, and the explicit discard; the codex refusal and the required
+# allowances, each before any machine starts; the sync order that keeps a
+# done line behind its report and facts; and the home-wide create lock that
+# holds two concurrent launches to max_live.
 
 set -u
 # shellcheck source=tests/lib.sh
@@ -31,6 +34,7 @@ for tool in tmux jq base64 git ps; do
   command -v "$tool" >/dev/null 2>&1 || { echo "skip: $tool not found"; exit 0; }
 done
 REAL_TMUX=$(command -v tmux)
+REAL_BASE64=$(command -v base64)
 # The fake machines run real tmux servers, each on its own socket directory.
 fm_tmux_isolation_gate
 
@@ -98,6 +102,7 @@ case "$method $p" in
     respond 404 '{"error":{"code":"not_found"}}' ;;
   "GET /usage") respond 200 "$(cat "$D/usage.json")" ;;
   "GET /sandboxes")
+    [ ! -f "$D/list-delay" ] || sleep "$(cat "$D/list-delay")"
     list='[]'
     for v in "$D"/vms/*/; do
       [ -d "$v" ] || continue
@@ -162,12 +167,18 @@ SH
   chmod +x "$1/curl"
 }
 
-# The VM's own tools: the real tmux, a fake gh and a fake claude. The fake
+# The VM's own tools: the real tmux, a base64 that fails to read task material
+# while $FAKE_D/pull-fail exists, a fake gh and a fake claude. The fake
 # claude follows $FAKE_D/claude-mode: ok (a bare composer that logs every
 # submitted line), limit (a usage-limit screen), or exit (exits at once).
 write_vm_bin() {  # <dir>
   mkdir -p "$1"
   ln -s "$REAL_TMUX" "$1/tmux"
+  cat > "$1/base64" <<SH
+#!/bin/bash
+case "\${*: -1}" in */fm-home/data/*) [ ! -e "\$FAKE_D/pull-fail" ] || exit 1 ;; esac
+exec $REAL_BASE64 "\$@"
+SH
   cat > "$1/gh" <<'SH'
 #!/bin/bash
 case "$1 ${2:-}" in
@@ -199,7 +210,7 @@ while IFS= read -r -n1 -d '' c; do
   esac
 done
 SH
-  chmod +x "$1/gh" "$1/claude"
+  chmod +x "$1/base64" "$1/gh" "$1/claude"
 }
 
 # boat_case <name>: a fresh home, project, bare origin and fake boat account.
@@ -269,7 +280,7 @@ spawn_boat() {
   OUT=$(FM_BOAT_FAKE="$D" FM_BOAT_API_BASE=https://boat.test/api/v1 \
     FM_BOAT_REMOTE_HOME="$C/vmhome" FM_BOAT_POLL=0.2 FM_BOAT_START_WATCH=2 \
     FM_BOAT_LOGIN_TIMEOUT=1 FM_BOAT_READY_TIMEOUT=5 \
-    fm_test_run_spawn "$H" "$C/vmhome" "$FB" "$id" "$P" --backend boat --harness claude "$@")
+    fm_test_run_spawn "$H" "$C/vmhome" "$FB" "$id" "$P" --backend boat --harness "${BOAT_HARNESS:-claude}" "$@")
   RC=$?
 }
 
@@ -527,6 +538,103 @@ test_sweep_finds_orphans_and_keeps_unlanded() {
   pass "fm-boat.sh sweep: lists orphaned machines; --delete removes an empty one and keeps one holding unpushed work"
 }
 
+CODEX_PROXY_ERROR='account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)'
+
+test_codex_refuses_before_any_machine() {
+  local id=boatcodex1 out rc
+  boat_case codex
+  BOAT_HARNESS=codex spawn_boat "$id" --scout
+  assert_refused_cleanly "$id" "$CODEX_PROXY_ERROR" "a codex spawn"
+  [ "$(creates)" = 0 ] || fail "a codex spawn must create no machine"
+  fm_test_spawn_brief "$H" "$id"
+  out=$(boat_env "$ROOT/bin/fm-boat.sh" launch "$id" --kind scout --harness codex --project "$P" --base main \
+    --brief "$H/data/$id/brief.md" --label boat-codex-1 2>&1)
+  rc=$?
+  [ "$rc" -ne 0 ] || fail "fm-boat.sh launch --harness codex must refuse"$'\n'"$out"
+  assert_contains "$out" "$CODEX_PROXY_ERROR" "the launcher's codex refusal should carry the proxy error"
+  [ "$(creates)" = 0 ] || fail "fm-boat.sh launch --harness codex must create no machine"
+  [ ! -s "$D/log" ] || fail "a codex launch must make no boat.dev call: $(cat "$D/log")"
+  pass "boat codex: spawn and launcher refuse with the boat AI proxy error before any machine starts"
+}
+
+test_allowances_are_required() {
+  local id key out
+  for key in max_live daily_stop_usd ttl_hours; do
+    boat_case "allow-$key"
+    grep -v "^$key=" "$H/config/boat" > "$H/config/boat.tmp" && mv "$H/config/boat.tmp" "$H/config/boat"
+    id="boatallow${key//_/}"
+    spawn_boat "$id" --scout
+    assert_refused_cleanly "$id" "config/boat has no $key" "config/boat without $key"
+    [ "$(creates)" = 0 ] || fail "no machine may start without $key"
+    out=$(boat_env "$ROOT/bin/fm-boat.sh" doctor 2>&1)
+    assert_contains "$out" "FAIL: config/boat has no $key" "doctor should report the missing $key"
+  done
+  boat_case allow-invalid
+  printf 'environment=fm-test-env\ntype=small\nttl_hours=2\nmax_live=0\ndaily_stop_usd=-5\n' > "$H/config/boat"
+  spawn_boat boatallowbad --scout
+  assert_refused_cleanly boatallowbad "config/boat max_live '0' is not a positive whole number" "config/boat with max_live=0"
+  [ "$(creates)" = 0 ] || fail "no machine may start with an invalid max_live"
+  out=$(boat_env "$ROOT/bin/fm-boat.sh" doctor 2>&1)
+  assert_contains "$out" "FAIL: config/boat max_live '0'" "doctor should report the invalid max_live"
+  assert_contains "$out" "FAIL: config/boat daily_stop_usd '-5'" "doctor should report the invalid daily_stop_usd"
+  pass "boat allowances: a missing or non-positive max_live, daily_stop_usd or ttl_hours refuses by name before any machine, and doctor names it"
+}
+
+test_sync_keeps_done_behind_report_and_facts() {
+  local id=boatorder1 repo out base
+  boat_case order
+  spawn_boat "$id" --mode direct-PR --yolo off
+  expect_code 0 "$RC" "boat ship spawn should succeed"$'\n'"$OUT"
+  repo="$C/vmhome/work/proj"
+  base=$(git -C "$repo" rev-parse HEAD)
+  boat_env "$ROOT/bin/fm-boat.sh" sync "$id" >/dev/null 2>&1 || fail "the first sync should succeed"
+  [ "$(meta_val "$H/state/$id.boat-sync" head)" = "$base" ] || fail "the first sync should record the base head"
+  # The worker commits without pushing, writes its report, then claims done;
+  # this round's task material read fails.
+  vm_sh "cd '$repo' && git checkout -q -b fm/$id && echo change > change.txt && git add change.txt && git commit -qm change"
+  vm_sh "printf 'report\n' > fm-home/data/$id/report.md; printf 'done [at=1797000002]: committed fm/$id\n' >> fm-home/state/$id.status; printf 'idle stop turn-ended\n' >> fm-home/state/$id.boat-busy"
+  touch "$D/pull-fail"
+  boat_env "$ROOT/bin/fm-boat.sh" sync "$id" >/dev/null 2>&1 && fail "a sync whose task material read fails should report the failure"
+  assert_not_contains "$(cat "$H/state/$id.status" 2>/dev/null)" "done [at=1797000002]" \
+    "a done line must not reach the home before the report and the facts read with it"
+  out=$(boat_env FM_CREW_STATE_NO_FORGE=1 "$ROOT/bin/fm-crew-state.sh" "$id" 2>&1)
+  assert_not_contains "$out" "state: done" "crew state must not accept a done line against the base head's facts"
+  rm -f "$D/pull-fail"
+  boat_env "$ROOT/bin/fm-boat.sh" sync "$id" >/dev/null 2>&1 || fail "the sync after the read recovers should succeed"
+  [ "$(cat "$H/data/$id/report.md")" = report ] || fail "the report should be home with the done line"
+  assert_contains "$(cat "$H/state/$id.status")" "done [at=1797000002]" "the done line should reach the home"
+  [ "$(meta_val "$H/state/$id.boat-sync" head)" = "$(git -C "$repo" rev-parse HEAD)" ] || fail "the facts should name the committed head"
+  out=$(boat_env FM_CREW_STATE_NO_FORGE=1 "$ROOT/bin/fm-crew-state.sh" "$id" 2>&1)
+  assert_contains "$out" "state: blocked" "crew state should judge the done line against its own unpushed head"
+  pass "fm-boat.sh sync: a done line reaches the home only with its report and the facts read after it"
+}
+
+test_concurrent_launches_hold_to_max_live() {
+  local out1 out2 rc1 rc2 n
+  boat_case race
+  printf 'environment=fm-test-env\ntype=small\nttl_hours=2\nmax_live=1\ndaily_stop_usd=150\n' > "$H/config/boat"
+  printf 'Race brief.\n' > "$C/brief.md"
+  # Every machine listing takes one second, so both launches count at once
+  # unless the create lock orders them.
+  printf '1' > "$D/list-delay"
+  boat_env "$ROOT/bin/fm-boat.sh" launch boatrace1 --kind scout --harness claude --project "$P" --base main \
+    --brief "$C/brief.md" --label boat-race-1 > "$C/out1" 2>&1 &
+  local pid1=$!
+  boat_env "$ROOT/bin/fm-boat.sh" launch boatrace2 --kind scout --harness claude --project "$P" --base main \
+    --brief "$C/brief.md" --label boat-race-2 > "$C/out2" 2>&1 &
+  local pid2=$!
+  wait "$pid1"; rc1=$?
+  wait "$pid2"; rc2=$?
+  out1=$(cat "$C/out1"); out2=$(cat "$C/out2")
+  n=$(creates)
+  [ "$n" = 1 ] || fail "two concurrent launches with max_live=1 must create one machine, created $n"$'\n'"$out1"$'\n'"$out2"
+  { [ "$rc1" = 0 ] && [ "$rc2" != 0 ]; } || { [ "$rc1" != 0 ] && [ "$rc2" = 0 ]; } \
+    || fail "exactly one concurrent launch should succeed (rc $rc1 and $rc2)"$'\n'"$out1"$'\n'"$out2"
+  assert_contains "$out1$out2" "config/boat max_live=1" "the held launch should name max_live"
+  assert_absent "$H/state/.boat-create.lock" "the create lock should be released"
+  pass "fm-boat.sh launch: the home-wide create lock holds two concurrent launches to max_live"
+}
+
 fm_test_run \
   test_scout_spawn_starts_fresh_machine \
   test_sync_relays_status_busy_inbox_and_report \
@@ -537,4 +645,8 @@ fm_test_run \
   test_refusals_name_the_reason_and_leave_nothing \
   test_ship_cleanup_refuses_unpushed_work_then_lands \
   test_delete_discard_is_explicit \
-  test_sweep_finds_orphans_and_keeps_unlanded
+  test_sweep_finds_orphans_and_keeps_unlanded \
+  test_codex_refuses_before_any_machine \
+  test_allowances_are_required \
+  test_sync_keeps_done_behind_report_and_facts \
+  test_concurrent_launches_hold_to_max_live

@@ -26,7 +26,8 @@ Three local, gitignored files in the home's `config/` directory configure the ba
 The API key is parsed from `config/boat.env`, never executed, never printed, and never sent into a machine; a file readable by group or others is refused.
 A machine gets its GitHub token and its model login only from the boat environment it starts in; Firstmate copies no credential into it.
 
-The allow-list credentials are `claude-subscription` (the `claude` harness) and `chatgpt-subscription` (the `codex` harness).
+The allow-list credentials are `claude-subscription` (the `claude` harness) and `chatgpt-subscription`.
+`chatgpt-subscription` entries are read but back no launch, because a `codex` launch refuses before any machine starts.
 Each entry names a full account id as boat.dev reports it; a short hexadecimal id is refused as a likely prefix.
 
 `config/boat` keys:
@@ -38,12 +39,17 @@ Each entry names a full account id as boat.dev reports it; a short hexadecimal i
 | `scout_environment` | `environment` | The environment for scout tasks, such as independent reviews, for example one with a read-only repository token. |
 | `scout_environment.<project>` | none | The same, for one project. |
 | `type` | `large` | The boat machine type. |
-| `ttl_hours` | `12` | The machine's time to live; boat.dev ends the machine when it runs out. |
-| `max_live` | `4` | The most machines this home may have at once; a launch beyond it refuses. |
-| `daily_stop_usd` | `150` | No new machine starts once the boat spend since 00:00 UTC reaches this many US dollars. |
+| `ttl_hours` | none (required) | The machine's time to live in whole hours; boat.dev ends the machine when it runs out. |
+| `max_live` | none (required) | The most machines this home may have at once, a whole number; a launch beyond it refuses. |
+| `daily_stop_usd` | none (required) | No new machine starts once the boat spend since 00:00 UTC reaches this many US dollars. |
+
+`ttl_hours`, `max_live` and `daily_stop_usd` are the home's approved boat allowances, so Firstmate has no default for them.
+A launch whose `config/boat` lacks one of them, or holds a value that is not a positive number, refuses before any machine starts and names the key.
+Firstmate never writes `config/boat`.
 
 Check the setup with `FM_HOME=<home> bin/fm-boat.sh doctor`.
-It reads the key and the allow-list, checks each configured environment's active accounts for both harnesses, and prints this home's live machine count and today's spend.
+It reads the three allowances, the key and the allow-list, checks each configured environment's active Claude account, and prints this home's live machine count and today's spend.
+It names each missing or invalid allowance.
 
 ## Selection
 
@@ -55,10 +61,11 @@ The default backend stays unchanged.
 
 `bin/fm-spawn.sh` hands a boat task to `bin/fm-boat.sh launch`, which works in this order:
 
-1. It refuses any task kind other than ship and scout, a ship whose delivery mode is not `direct-PR`, and a raw launch command.
+1. It refuses any task kind other than ship and scout, a ship whose delivery mode is not `direct-PR`, a raw launch command, the `codex` harness, and a `config/boat` without a valid `ttl_hours`, `max_live` or `daily_stop_usd`.
 2. It checks the account guard: the environment exists exactly once, its credential profile has the AI proxy on, and the harness's credential has exactly one active account, which is on the allow-list.
    It never switches an account.
-3. It checks the cost guards: fewer than `max_live` machines carry this home's label, and today's spend is below `daily_stop_usd`.
+3. It takes the home-wide create lock `state/.boat-create.lock`, so two launches never pass `max_live` together.
+   Under that lock it checks the cost guards (fewer than `max_live` machines carry this home's label, and today's spend is below `daily_stop_usd`), then creates the machine.
 4. It creates one fresh machine, never from a saved snapshot, labelled `managed-by=firstmate`, `fm-home=<home tag>` and `fm-task=<id>`.
 5. It waits until the machine runs, the boat-provided `GH_TOKEN` and model login are present, and `tmux`, `git`, `gh`, `jq`, `base64` and the harness are installed.
 6. It clones the project's GitHub origin over https at the task's base branch into `/home/user/work/<repo>`, detached, with the project's own git user name and email.
@@ -85,12 +92,15 @@ The watcher runs `bin/fm-boat.sh sync-all` in the background, at most once every
 One sync round per task reads the machine once and brings home:
 
 - New whole status lines, appended to the task's ordinary `state/<id>.status`, so crew state and the watcher read them like local ones.
-- Busy and idle events from the Claude hooks in the machine, applied to the task's busy record; a Codex worker's busy state reads unknown.
-- The turn-end notification and the worker's steering-inbox acknowledgements.
+- Busy and idle events from the Claude hooks in the machine, applied to the task's busy record.
+- The worker's steering-inbox acknowledgements.
 - Task material from `data/<id>/` in the machine, such as `report.md`, each file up to 4 MiB.
 - The copy's head, branch, uncommitted-path count and the remote branch that contains its head.
 
 Status lines therefore reach the home within one sync interval and one watcher poll after the worker writes them.
+The round reads the status bytes in the machine first, then the facts and the task material list.
+At home it pulls the task material and records the facts before it appends the status lines.
+A `done` line is therefore never judged against facts older than the line, and a scout's `done` line never arrives before its report.
 
 - `bin/fm-send.sh` stores the steer in the home inbox as usual; the adapter copies every unsent message into the machine's inbox before it types the doorbell.
 - `bin/fm-peek.sh` shows the agent's tmux screen.
@@ -128,9 +138,16 @@ These bounds keep idle machines short-lived:
 ## Active limits
 
 - A ship must use the `direct-PR` delivery mode: a machine has no no-mistakes daemon, and `local-only` needs a local copy.
+  The boat backend refuses a ship whose delivery mode is `no-mistakes` before any machine starts.
+  That ship keeps running locally under the full no-mistakes pipeline, so it loses no protection.
+  A `direct-PR` ship on Boat gets an independent review of the pull request's exact head revision, by a review scout on its own Boat machine.
+  Its merge goes through the `bin/fm-pr-merge.sh --expected-head` guard that this project already uses for direct-PR work.
 - Boat runs Claude workers, and never a secondmate.
-- A Codex launch starts the machine, then refuses with the Codex error that the agent screen shows and deletes the machine, because interactive Codex does not start on the boat AI proxy (see [the verification record](verification/runtime-backends.md#boat)).
+- A Codex launch refuses before any machine starts, because interactive Codex does not start on the boat AI proxy: `account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)`.
+  The refusal comes from the backend's harness check and from `bin/fm-boat.sh launch` and `relaunch`, so no boat.dev machine is created or billed.
+  [The verification record](verification/runtime-backends.md#boat) holds the live proxy error.
   Nothing falls back to another harness.
+- Follow-up, not built: a Codex turn mode could run the first turn as `codex exec` and each later steer as a `codex exec resume <session>` turn while the agent is idle.
 - The project's origin must be a GitHub repository.
 - Paths in the launch brief that point into Firstmate's code root, rather than its home, are not rewritten.
 

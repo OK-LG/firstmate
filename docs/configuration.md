@@ -646,7 +646,8 @@ Paseo and tern stay explicit-only because their runtime markers leak into every 
 
 Any value other than `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, `hc`, or `boat` is rejected until another adapter is implemented and verified.
 `fm-spawn.sh` accepts `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, `hc`, and `boat` for ship and scout tasks; `backend=orca`, `backend=cmux`, `backend=paseo`, `backend=tern`, and `backend=hc` all still refuse `--secondmate` until secondmate launch semantics are designed for each, while `backend=t3code` supports secondmates and runs only the `claude` and `codex` harnesses.
-`backend=boat` refuses `--secondmate`, runs Claude workers (a Codex launch refuses with the agent's own error), and accepts a ship only in the `direct-PR` delivery mode ([Active limits](boat-backend.md#active-limits)).
+`backend=boat` refuses `--secondmate`, runs Claude workers, and accepts a ship only in the `direct-PR` delivery mode ([Active limits](boat-backend.md#active-limits)).
+A `codex` launch on boat refuses before any machine starts, with the boat AI proxy error `account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)`.
 
 `codex-app` is not an accepted runtime backend yet; [`docs/codex-app-backend.md`](codex-app-backend.md) owns the Codex App boundary.
 
@@ -671,6 +672,7 @@ The compatibility helper `fm_backend_agent_alive` continues to collapse those de
 - A tern spawn requires `tern` and `jq`, refusing loudly when either is missing (see [`docs/tern-backend.md`](tern-backend.md) "Setup"); bootstrap reports a missing `tern` as `MISSING_MANUAL` with `https://stencil.so/tern`.
 - For hc spawn prerequisites, binary resolution, and compatibility gates, see [`docs/hc-backend.md`](hc-backend.md#setup).
 - A boat spawn requires `curl`, `jq` and `base64` plus the local `config/boat.env` (the boat.dev API key, mode `600`), `config/boat-allowed-accounts` (the account allow-list) and `config/boat` (environments and cost guards); [`docs/boat-backend.md`](boat-backend.md#setup) owns their formats and the launch refusals.
+  `config/boat` must set `max_live`, `daily_stop_usd` and `ttl_hours`, each a positive number with no default; a launch without one of them refuses before any machine starts and names the key.
 
 A backend spawn refusal from a missing dependency, version gate, or unauthenticated socket is terminal for that selected backend; firstmate surfaces it as a blocker instead of silently retrying another backend.
 

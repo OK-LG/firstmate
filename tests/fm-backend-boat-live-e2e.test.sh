@@ -32,6 +32,11 @@
 # and FM_BOAT_LIVE_WAIT bounds each wait for the worker in seconds (default
 # 600).
 #
+# With FM_BOAT_LIVE_HARNESS=codex the launch must refuse before any machine
+# starts, naming the boat AI proxy error; the guard proves that no machine
+# carries this run's task label, then ends with an explicit skip naming the
+# reason, never a pass.
+#
 # When the allowed account has no model quota, the launch refuses on the
 # agent's usage-limit line. The guard then still proves that the refusal left
 # no machine, and ends with an explicit skip naming the reason, never a pass.
@@ -188,6 +193,19 @@ OUT=$(home_env HOME="$H/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 TMUX
   "$ROOT/bin/fm-spawn.sh" "$ID" "$PROJ" "${KIND_ARGS[@]}" --backend boat --harness "$HARNESS" 2>&1)
 RC=$?
 printf '%s\n' "$OUT" | sed 's/^/# spawn: /'
+if [ "$HARNESS" = codex ]; then
+  [ "$RC" -ne 0 ] || fail "a codex launch on boat must refuse before any machine starts"
+  assert_contains "$OUT" "account/read failed: workspace backend must use an HTTPS origin without credentials (code -32603)" \
+    "the codex refusal should name the boat AI proxy error"
+  # shellcheck disable=SC2016 # Expanded by the inner bash.
+  LIVE=$(home_env bash -c '. "$1/bin/fm-boat-lib.sh"; fm_boat_live_vms && printf "%s\n" "$FM_BOAT_LIVE"' _ "$ROOT") \
+    || fail "could not list this home's boat machines to prove the codex refusal created none"
+  ! printf '%s\n' "$LIVE" | awk -v t="$ID" '$2 == t { found = 1 } END { exit !found }' \
+    || fail "the refused codex launch created a machine for $ID"
+  note "the codex launch refused with the boat AI proxy error before creating a machine"
+  printf 'skip: live: boat does not launch codex: interactive Codex does not start on the boat AI proxy; the launch refused before creating a machine\n'
+  exit 0
+fi
 if [ "$RC" -ne 0 ]; then
   limit=$(printf '%s\n' "$OUT" | grep -E -m1 'usage limit|weekly limit|hit your' || true)
   vm=$(own_machine)

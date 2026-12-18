@@ -4,13 +4,13 @@
 # bin/fm-boat-lib.sh owns the client, the VM layout and the sync).
 #
 # Usage:
-#   fm-boat.sh launch <id> --kind ship|scout --harness claude|codex
+#   fm-boat.sh launch <id> --kind ship|scout --harness claude
 #       --project <dir> --base <branch> --brief <launch-brief> --label <msg-name>
 #       [--launch-flags <flags>] [--claude-statement <text>] [--claude-perm-flag <flag>]
 #     Start one fresh VM for the task and its agent. Prints vm=, worktree=,
 #     environment= and account= lines. Every refusal names its exact reason
 #     and deletes any VM this call created; nothing ever falls back to a
-#     local copy.
+#     local copy. codex refuses before any VM starts.
 #   fm-boat.sh relaunch <id> --harness ... --brief ... --label ... [flags as above]
 #     Start a replacement agent in the task's recorded VM, creating its tmux
 #     session again when only that is gone. Never deletes the VM.
@@ -24,8 +24,9 @@
 #   fm-boat.sh sweep [--delete]   list this home's machines that no live task
 #                                 record owns; --delete removes those whose
 #                                 copies hold no unlanded work
-#   fm-boat.sh doctor             check the key, allow-list, environments,
-#                                 active accounts, live count and spend
+#   fm-boat.sh doctor             check the key, allow-list, allowances,
+#                                 environments, active accounts, live count
+#                                 and spend
 #
 # Environment: FM_HOME (required), FM_STATE_OVERRIDE, FM_CONFIG_OVERRIDE,
 # FM_DATA_OVERRIDE. FM_BOAT_START_WATCH (seconds, default 60) bounds the
@@ -44,7 +45,7 @@ FM_BOAT_START_WATCH=${FM_BOAT_START_WATCH:-60}
 
 die() { echo "error: $*" >&2; exit 1; }
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
 
 [ -n "${FM_HOME:-}" ] || die "FM_HOME is required"
 STATE=$(fm_boat_state_dir)
@@ -77,7 +78,11 @@ parse_launch_args() {
       *) die "unknown launch option '$1'" ;;
     esac
   done
-  case "$L_HARNESS" in claude|codex) ;; *) die "boat launches only claude or codex (got '${L_HARNESS:-none}')" ;; esac
+  case "$L_HARNESS" in
+    claude) ;;
+    codex) die "$FM_BOAT_CODEX_REFUSAL" ;;
+    *) die "boat launches only claude (got '${L_HARNESS:-none}')" ;;
+  esac
   [ -f "$L_BRIEF" ] || die "launch brief '$L_BRIEF' is missing"
   case "$L_LABEL" in ''|*[!0-9a-z-]*) die "invalid launch record name '$L_LABEL'" ;; esac
 }
@@ -130,28 +135,18 @@ claude_hooks_json() {  # <id>
 
 # launcher_script: the VM-side launcher the pane runs; exec keeps the harness
 # as the pane's direct child.
-launcher_script() {  # <id> <repo> <harness> <record-path>
-  local id=$1 repo=$2 harness=$3 record=$4 fmh doorbell
+launcher_script() {  # <id> <repo> <record-path>
+  local id=$1 repo=$2 record=$3 fmh doorbell
   fmh=$(fm_boat_remote_fmhome)
   printf '#!/usr/bin/env bash\n'
   printf 'export FM_TASK_ID=%s\n' "$(fm_boat_sq "$id")"
   printf 'export FM_TASK_INBOX=%s\n' "$(fm_boat_sq "$fmh/state/$id.inbox")"
   printf 'cd %s || exit 1\n' "$(fm_boat_sq "$repo")"
-  case "$harness" in
-    claude)
-      doorbell="${FM_OPERATIONAL_DOORBELL_PREFIX}${record}${FM_OPERATIONAL_DOORBELL_SUFFIX}"
-      printf 'exec env CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude %s --add-dir %s --settings %s' \
-        "$L_PERM" "$(fm_boat_sq "$fmh")" "$(fm_boat_sq '{"feedbackDrafts":"off"}')"
-      [ -z "$L_STATEMENT" ] || printf ' --append-system-prompt %s' "$(fm_boat_sq "$L_STATEMENT")"
-      printf ' %s%s\n' "$L_FLAGS" "$(fm_boat_sq "$doorbell")"
-      ;;
-    codex)
-      # shellcheck disable=SC2016 # The command substitution runs in the VM.
-      printf 'exec codex %s--disable hooks -c %s "$(cat %s)"\n' "$L_FLAGS" \
-        "$(fm_boat_sq "notify=[\"bash\",\"-c\",\"touch $fmh/state/$id.turn-ended\"]")" \
-        "$(fm_boat_sq "$record")"
-      ;;
-  esac
+  doorbell="${FM_OPERATIONAL_DOORBELL_PREFIX}${record}${FM_OPERATIONAL_DOORBELL_SUFFIX}"
+  printf 'exec env CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude %s --add-dir %s --settings %s' \
+    "$L_PERM" "$(fm_boat_sq "$fmh")" "$(fm_boat_sq '{"feedbackDrafts":"off"}')"
+  [ -z "$L_STATEMENT" ] || printf ' --append-system-prompt %s' "$(fm_boat_sq "$L_STATEMENT")"
+  printf ' %s%s\n' "$L_FLAGS" "$(fm_boat_sq "$doorbell")"
 }
 
 # start_agent: place the brief record, hooks and launcher in the VM, then run
@@ -164,29 +159,25 @@ start_agent() {  # <vm> <repo>
   rewrite_brief "$L_BRIEF" "$tmp/launch-brief.md" "$repo"
   "$SCRIPT_DIR/fm-operational-input.sh" encode launch-brief < "$tmp/launch-brief.md" > "$tmp/record.msg" \
     || { FM_BOAT_ERROR="could not encode the launch brief"; rm -rf "$tmp"; return 1; }
-  launcher_script "$L_ID" "$repo" "$L_HARNESS" "$record" > "$tmp/launch.sh"
+  launcher_script "$L_ID" "$repo" "$record" > "$tmp/launch.sh"
   if ! fm_boat_put_file "$vm" "$fmh/data/$L_ID/launch-brief.md" "$tmp/launch-brief.md" 600 \
     || ! fm_boat_put_file "$vm" "$record" "$tmp/record.msg" 600 \
     || ! fm_boat_put_file "$vm" "$fmh/state/$L_ID.boat-launch.sh" "$tmp/launch.sh" 700; then
     rm -rf "$tmp"
     return 1
   fi
-  if [ "$L_HARNESS" = claude ]; then
-    claude_hooks_json "$L_ID" > "$tmp/hooks.json"
-    fm_boat_put_file "$vm" "$repo/.claude/settings.local.json" "$tmp/hooks.json" 600 || { rm -rf "$tmp"; return 1; }
-  fi
+  claude_hooks_json "$L_ID" > "$tmp/hooks.json"
+  fm_boat_put_file "$vm" "$repo/.claude/settings.local.json" "$tmp/hooks.json" 600 || { rm -rf "$tmp"; return 1; }
   rm -rf "$tmp"
   # shellcheck disable=SC2016  # Expanded by the VM's shell.
   script='set -e
 repo='"$(fm_boat_sq "$repo")"'; t='"$(fm_boat_sq "fm-$L_ID")"'; launch='"$(fm_boat_sq "$fmh/state/$L_ID.boat-launch.sh")"'
 grep -qxF ".claude/settings.local.json" "$repo/.git/info/exclude" 2>/dev/null || echo ".claude/settings.local.json" >> "$repo/.git/info/exclude"
-if [ '"$(fm_boat_sq "$L_HARNESS")"' = claude ]; then
-  mkdir -p "$HOME/.claude"
-  s="$HOME/.claude/settings.json"; [ -s "$s" ] || echo "{}" > "$s"
-  jq ".skipDangerousModePermissionPrompt = true" "$s" > "$s.tmp" && mv "$s.tmp" "$s"
-  c="$HOME/.claude.json"; [ -s "$c" ] || echo "{}" > "$c"
-  jq --arg p "$repo" ".projects[\$p].hasTrustDialogAccepted = true" "$c" > "$c.tmp" && mv "$c.tmp" "$c"
-fi
+mkdir -p "$HOME/.claude"
+s="$HOME/.claude/settings.json"; [ -s "$s" ] || echo "{}" > "$s"
+jq ".skipDangerousModePermissionPrompt = true" "$s" > "$s.tmp" && mv "$s.tmp" "$s"
+c="$HOME/.claude.json"; [ -s "$c" ] || echo "{}" > "$c"
+jq --arg p "$repo" ".projects[\$p].hasTrustDialogAccepted = true" "$c" > "$c.tmp" && mv "$c.tmp" "$c"
 tmux has-session -t "=$t" 2>/dev/null || tmux new-session -d -s "$t" -x 200 -y 50 -c "$repo"
 tmux send-keys -t "=$t:" -l -- "bash $launch"
 tmux send-keys -t "=$t:" Enter'
@@ -219,15 +210,12 @@ watch_start() {  # <vm>
   [ "$state" = alive ] || { FM_BOAT_ERROR="the agent's state reads '$state' after ${FM_BOAT_START_WATCH}s"; return 1; }
 }
 
-# vm_tools_and_login: wait for the boat-provided GitHub token and model login,
+# vm_tools_and_login: wait for the boat-provided GitHub token and Claude login,
 # then require the tools the launch uses.
-vm_tools_and_login() {  # <vm> <harness>
-  local vm=$1 harness=$2 deadline login
+vm_tools_and_login() {  # <vm>
+  local vm=$1 harness=claude deadline login
   # shellcheck disable=SC2016 # Every expansion below runs in the VM.
-  case "$harness" in
-    claude) login='[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]' ;;
-    codex) login='[ -s "$HOME/.codex/auth.json" ]' ;;
-  esac
+  login='[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]'
   deadline=$((SECONDS + FM_BOAT_LOGIN_TIMEOUT))
   while :; do
     # shellcheck disable=SC2016 # Expanded by the VM's shell.
@@ -249,8 +237,28 @@ vm_tools_and_login() {  # <vm> <harness>
   fm_boat_exec_ok "$vm" "check the machine's tools" 'm=; for t in tmux git gh jq base64 '"$harness"'; do command -v "$t" >/dev/null 2>&1 || m="$m $t"; done; [ -z "$m" ] || { echo "missing tools:$m"; exit 1; }' 30
 }
 
+# guarded_create: count this home's machines and read today's spend, then
+# create the task's machine when both are under their allowances. The caller
+# holds .boat-create.lock.
+guarded_create() {  # <env> <type> <ttl-seconds> <max-live> <stop-usd>
+  local count spend
+  fm_boat_live_vms || { FM_BOAT_ERROR="could not count this home's boat machines: $FM_BOAT_ERROR"; return 1; }
+  count=$(printf '%s' "$FM_BOAT_LIVE" | grep -c . || true)
+  [ "$count" -lt "$4" ] || {
+    FM_BOAT_ERROR="this home already runs $count boat machines (config/boat max_live=$4); hold this launch until one is cleaned up"
+    return 1
+  }
+  fm_boat_spend_today || { FM_BOAT_ERROR="could not read today's boat spend: $FM_BOAT_ERROR"; return 1; }
+  spend=$FM_BOAT_SPEND
+  if awk -v s="$spend" -v l="$5" 'BEGIN { exit !(s + 0 >= l + 0) }'; then
+    FM_BOAT_ERROR="boat spend today is USD $spend, at or above the stop limit USD $5 (config/boat daily_stop_usd); no new machine starts before 00:00 UTC"
+    return 1
+  fi
+  fm_boat_vm_create "$L_ID" "$1" "$2" "$3"
+}
+
 cmd_launch() {
-  local env type ttl max_live live count stop_usd spend url repo_name repo vm='' gname gemail script
+  local env type ttl max_live stop_usd url repo_name repo vm='' gname gemail script
   parse_launch_args "$@"
   case "$L_KIND" in ship|scout) ;; *) die "boat launches ship and scout workers only (got '${L_KIND:-none}')" ;; esac
   [ -d "$L_PROJECT" ] || die "project directory '$L_PROJECT' is missing"
@@ -263,26 +271,27 @@ cmd_launch() {
   [ -n "$env" ] || die "config/boat names no environment for a $L_KIND of ${L_PROJECT##*/} (environment=, scout_environment=, or a per-project key)"
   type=$(fm_boat_conf_get type large)
   case "$type" in ''|*[!a-z0-9-]*) die "config/boat type '$type' is invalid" ;; esac
-  ttl=$(( $(fm_boat_conf_uint ttl_hours 12) * 3600 ))
-  [ "$ttl" -gt 0 ] || die "config/boat ttl_hours must be positive"
+  fm_boat_conf_allowance ttl_hours || die "$FM_BOAT_ERROR"
+  ttl=$((FM_BOAT_CONF_VALUE * 3600))
+  fm_boat_conf_allowance max_live || die "$FM_BOAT_ERROR"
+  max_live=$FM_BOAT_CONF_VALUE
+  fm_boat_conf_allowance daily_stop_usd || die "$FM_BOAT_ERROR"
+  stop_usd=$FM_BOAT_CONF_VALUE
   fm_boat_key_load || die "$FM_BOAT_ERROR"
   fm_boat_accounts_check "$env" "$L_HARNESS" || die "$FM_BOAT_ERROR"
-  max_live=$(fm_boat_conf_uint max_live 4)
-  fm_boat_live_vms || die "could not count this home's boat machines: $FM_BOAT_ERROR"
-  live=$FM_BOAT_LIVE
-  count=$(printf '%s' "$live" | grep -c . || true)
-  [ "$count" -lt "$max_live" ] || die "this home already runs $count boat machines (config/boat max_live=$max_live); hold this launch until one is cleaned up"
-  stop_usd=$(fm_boat_conf_uint daily_stop_usd 150)
-  fm_boat_spend_today || die "could not read today's boat spend: $FM_BOAT_ERROR"
-  spend=$FM_BOAT_SPEND
-  if awk -v s="$spend" -v l="$stop_usd" 'BEGIN { exit !(s + 0 >= l + 0) }'; then
-    die "boat spend today is USD $spend, at or above the stop limit USD $stop_usd (config/boat daily_stop_usd); no new machine starts before 00:00 UTC"
-  fi
   gname=$(git -C "$L_PROJECT" config user.name 2>/dev/null || true)
   gemail=$(git -C "$L_PROJECT" config user.email 2>/dev/null || true)
   [ -n "$gname" ] && [ -n "$gemail" ] || die "project $L_PROJECT has no git user.name/user.email to commit with in the VM"
 
-  fm_boat_vm_create "$L_ID" "$env" "$type" "$ttl" || die "$FM_BOAT_ERROR"
+  # One home-wide lock spans the live count, the spend read and the create,
+  # so concurrent launches never pass max_live together.
+  fm_boat_lock .boat-create.lock 120 || die "another boat launch in this home held the machine-create lock for 120s; hold this launch and retry"
+  if guarded_create "$env" "$type" "$ttl" "$max_live" "$stop_usd"; then
+    fm_boat_unlock .boat-create.lock
+  else
+    fm_boat_unlock .boat-create.lock
+    die "$FM_BOAT_ERROR"
+  fi
   vm=$FM_BOAT_NEW_VM
   launch_fail() {
     local reason=$1
@@ -292,7 +301,7 @@ cmd_launch() {
     die "$reason; deleting machine $vm also failed ($FM_BOAT_ERROR) - delete it with: FM_HOME=$FM_HOME $SCRIPT_DIR/fm-boat.sh delete $L_ID --discard"
   }
   fm_boat_vm_wait_ready "$vm" || launch_fail "$FM_BOAT_ERROR"
-  vm_tools_and_login "$vm" "$L_HARNESS" || launch_fail "$FM_BOAT_ERROR"
+  vm_tools_and_login "$vm" || launch_fail "$FM_BOAT_ERROR"
   # shellcheck disable=SC2016  # Expanded by the VM's shell.
   script='set -e
 F='"$(fm_boat_sq "$(fm_boat_remote_fmhome)")"'; id='"$(fm_boat_sq "$L_ID")"'
@@ -323,7 +332,7 @@ cmd_relaunch() {
   esac
   env=$(fm_boat_meta_get "$meta" boat_environment)
   fm_boat_accounts_check "${env:?task $L_ID records no boat environment}" "$L_HARNESS" || die "$FM_BOAT_ERROR"
-  vm_tools_and_login "$vm" "$L_HARNESS" || die "$FM_BOAT_ERROR (machine $vm kept)"
+  vm_tools_and_login "$vm" || die "$FM_BOAT_ERROR (machine $vm kept)"
   start_agent "$vm" "$repo" || die "$FM_BOAT_ERROR (machine $vm kept)"
   watch_start "$vm" || die "$FM_BOAT_ERROR (machine $vm kept)"
   printf 'vm=%s\nworktree=%s\nenvironment=%s\naccount=%s\n' "$vm" "$(fm_boat_worktree_uri "$vm" "$repo")" "$env" "$FM_BOAT_ACCOUNT"
@@ -432,27 +441,29 @@ EOF
 }
 
 cmd_doctor() {
-  local rc=0 env harness
+  local rc=0 env key
+  for key in $FM_BOAT_ALLOWANCES; do
+    if fm_boat_conf_allowance "$key"; then echo "ok: config/boat $key=$FM_BOAT_CONF_VALUE"; else echo "FAIL: $FM_BOAT_ERROR"; rc=1; fi
+  done
   if fm_boat_key_load; then echo "ok: API key in config/boat.env"; else echo "FAIL: $FM_BOAT_ERROR"; rc=1; fi
   if fm_boat_allowed_accounts >/dev/null; then echo "ok: config/boat-allowed-accounts"; else echo "FAIL: $FM_BOAT_ERROR"; rc=1; fi
-  [ "$rc" = 0 ] || return "$rc"
+  fm_boat_key_load && fm_boat_allowed_accounts >/dev/null || return 1
   for env in $(printf '%s\n' "$(fm_boat_conf_get environment)" "$(fm_boat_conf_get scout_environment)" | sort -u); do
-    for harness in claude codex; do
-      if fm_boat_accounts_check "$env" "$harness"; then
-        echo "ok: $env/$harness active account $FM_BOAT_ACCOUNT is allowed"
-      else
-        echo "refused: $env/$harness - $FM_BOAT_ERROR"
-      fi
-    done
+    if fm_boat_accounts_check "$env" claude; then
+      echo "ok: $env/claude active account $FM_BOAT_ACCOUNT is allowed"
+    else
+      echo "refused: $env/claude - $FM_BOAT_ERROR"
+    fi
   done
+  echo "refused: codex - $FM_BOAT_CODEX_REFUSAL"
   if fm_boat_live_vms; then
-    echo "ok: $(printf '%s' "$FM_BOAT_LIVE" | grep -c . || true) machines of this home exist (max_live=$(fm_boat_conf_uint max_live 4))"
+    echo "ok: $(printf '%s' "$FM_BOAT_LIVE" | grep -c . || true) machines of this home exist (config/boat max_live=$(fm_boat_conf_get max_live none))"
   else
     echo "FAIL: $FM_BOAT_ERROR"
     rc=1
   fi
   if fm_boat_spend_today; then
-    echo "ok: boat spend today USD $FM_BOAT_SPEND (stop at USD $(fm_boat_conf_uint daily_stop_usd 150))"
+    echo "ok: boat spend today USD $FM_BOAT_SPEND (config/boat daily_stop_usd=$(fm_boat_conf_get daily_stop_usd none))"
   else
     echo "FAIL: $FM_BOAT_ERROR"; rc=1
   fi
