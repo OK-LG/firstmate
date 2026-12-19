@@ -39,6 +39,44 @@ last_probe_bytes() {  # <probe-file> <status-file>
   grep -F "$(printf '%s\t' "$2")" "$1" 2>/dev/null | tail -1 | cut -f2
 }
 
+# Count the shell commands one traced incremental fold of <status-file> runs,
+# subshells included, after first folding <bootstrap-lines> on their own so the
+# traced call folds only the lines appended afterwards. A command count, not a
+# wall-clock reading, so the bound below holds on a loaded CI host.
+fold_command_count() {  # <dir> <open-set-size> <appended-line-count>
+  local dir=$1 size=$2 count=$3 status="$1/state/task.status" trace="$1/fold.trace" i=0 key
+  mkdir -p "$dir/state"
+  printf 'kind=ship\n' > "$dir/state/task.meta"
+  : > "$status"
+  while [ "$i" -lt "$size" ]; do
+    printf 'needs-decision [key=k%d]: question %d with a long enough note to give the fold some bytes\n' "$i" "$i" >> "$status"
+    i=$((i + 1))
+  done
+  bash -c '. "$1"; status_open_decisions_incremental "$2" >/dev/null' _ "$ROOT/bin/fm-classify-lib.sh" "$status" \
+    || fail "bootstrap fold of a $size-decision open set failed"
+  # Every appended line is one of the shapes a busy log carries: routine
+  # status, a resolution, a reopen, a brand-new decision, and a keyless block.
+  i=0
+  while [ "$i" -lt "$count" ]; do
+    key=k$((i % 8))
+    case $((i % 5)) in
+      0) printf 'working: routine progress %d\n' "$i" ;;
+      1) printf 'resolved [key=%s]: answered %d\n' "$key" "$i" ;;
+      2) printf 'blocked [key=%s]: reopened %d\n' "$key" "$i" ;;
+      3) printf 'needs-decision [key=fresh-%d]: new question %d\n' "$i" "$i" ;;
+      4) printf 'blocked: keyless wait %d\n' "$i" ;;
+    esac >> "$status"
+    i=$((i + 1))
+  done
+  bash -c '. "$1"; BASH_XTRACEFD=9; set -x; status_open_decisions_incremental "$2" >/dev/null; set +x' \
+    _ "$ROOT/bin/fm-classify-lib.sh" "$status" 9> "$trace" \
+    || fail "traced fold of $count appended lines failed"
+  bash -c '. "$1"; [ "$(status_open_decisions_incremental "$2")" = "$(status_open_decisions "$2")" ]' \
+    _ "$ROOT/bin/fm-classify-lib.sh" "$status" \
+    || fail "the incremental fold of a $size-decision open set disagreed with the whole-file fold"
+  wc -l < "$trace" | tr -d '[:space:]'
+}
+
 test_buried_decision_survives_many_growing_drains_and_resolution_clears_it() {
   local dir state out probe status bootstrap_bytes total_size round increment_bytes probe_bytes
   dir=$(make_case cursor-lifecycle)
@@ -408,6 +446,30 @@ test_kind_changes_invalidate_folded_decisions() {
   pass "folded decisions are rebuilt when task-kind evidence changes"
 }
 
+# The per-line cost of folding appended status lines must not grow with the
+# open set they fold into. Each open-set size is folded twice, once with
+# <short> appended lines and once with <long>; the difference is the work the
+# extra lines cost. That marginal work must stay flat when the open set grows
+# sixteenfold, where a fold that rebuilds the whole set per line grows with it.
+test_appended_line_cost_does_not_scale_with_open_set_size() {
+  local dir short=20 long=60 small_short small_long large_short large_long small_marginal large_marginal
+  dir=$(make_case cursor-line-cost)
+  small_short=$(fold_command_count "$dir/small-short" 16 "$short")
+  small_long=$(fold_command_count "$dir/small-long" 16 "$long")
+  large_short=$(fold_command_count "$dir/large-short" 256 "$short")
+  large_long=$(fold_command_count "$dir/large-long" 256 "$long")
+  # Non-vacuous: the larger open set really costs more to load once.
+  [ "$large_short" -gt "$small_short" ] \
+    || fail "a 256-decision fold ran no more commands ($large_short) than a 16-decision one ($small_short)"
+  small_marginal=$((small_long - small_short))
+  large_marginal=$((large_long - large_short))
+  [ "$small_marginal" -ge "$((long - short))" ] \
+    || fail "$((long - short)) extra appended lines ran only $small_marginal commands; the count measured nothing"
+  [ "$((large_marginal * 10))" -le "$((small_marginal * 11))" ] \
+    || fail "$((long - short)) extra lines cost $large_marginal commands over 256 open decisions but $small_marginal over 16: per-line work scales with the open set"
+  pass "appended-line fold cost stays flat as the open set grows ($small_marginal vs $large_marginal commands for $((long - short)) lines)"
+}
+
 test_terminal_supersession_reaches_cached_drains
 test_kind_changes_invalidate_folded_decisions
 test_truncated_log_falls_back_to_a_full_refold_not_a_dropped_decision
@@ -417,3 +479,4 @@ test_cursor_cache_read_failure_refolds_without_replaying_unread_status
 test_pre_fix_cursor_refolds_corr_tagged_decision
 test_previous_fold_cache_is_refolded_under_current_semantics
 test_buried_decision_survives_many_growing_drains_and_resolution_clears_it
+test_appended_line_cost_does_not_scale_with_open_set_size
