@@ -1,0 +1,25 @@
+== bootstrap both homes with the changed drain (base must accept its cursor)
+old.boot               exit=0  5.15 s
+new.boot               exit=0  5.16 s
+  stdout identical (22 lines)
+  persisted cursor identical (67270 bytes, 100 open)
+== one new decision
+old.open1              exit=0  4.08 s
+new.open1              exit=0  3.61 s
+  stdout identical (22 lines)
+  persisted cursor identical (67310 bytes, 101 open)
+== close one decision
+old.close1             exit=0  4.40 s
+new.close1             exit=0  3.67 s
+  stdout identical (22 lines)
+  persisted cursor identical (66640 bytes, 100 open)
+== idle drain
+old.idle               exit=0  4.00 s
+new.idle               exit=0  3.50 s
+  stdout identical (22 lines)
+  persisted cursor identical (66640 bytes, 100 open)
+== backlog: 50 pending lines, 33364 bytes
+new.backlog            exit=0  3.73 s
+old.backlog            exit=0  9.04 s
+  stdout identical (22 lines)
+  persisted cursor identical (67189 bytes, 101 open)

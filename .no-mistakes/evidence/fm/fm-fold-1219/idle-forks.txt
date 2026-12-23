@@ -1,0 +1,3 @@
+base idle drain, 1020 open decisions: exit=0 process creations=3699
+change idle drain, 1020 open decisions: exit=0 process creations=532
+stdout identical

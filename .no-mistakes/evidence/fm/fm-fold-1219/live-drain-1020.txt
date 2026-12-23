@@ -1,0 +1,36 @@
+== bootstrap both homes with the changed drain (base must accept its cursor)
+old.boot               exit=0  11.39 s
+new.boot               exit=0  10.41 s
+  stdout identical (22 lines)
+  persisted cursor identical (687391 bytes, 1020 open)
+== one new decision
+old.open1              exit=0  19.11 s
+new.open1              exit=0  5.07 s
+  stdout identical (22 lines)
+  persisted cursor identical (687431 bytes, 1021 open)
+== close one decision
+old.close1             exit=0  18.29 s
+new.close1             exit=0  4.81 s
+  stdout identical (22 lines)
+  persisted cursor identical (686761 bytes, 1020 open)
+== idle drain
+old.idle               exit=0  9.40 s
+new.idle               exit=0  4.34 s
+  stdout identical (22 lines)
+  persisted cursor identical (686761 bytes, 1020 open)
+== backlog: 40 pending lines, 26688 bytes
+new.backlog            exit=0  4.86 s
+old.backlog            exit=124  120.01 s
+cmp: EOF on /tmp/fm-fold-ab.JKqL/full/a which is empty
+0a1,22
+> OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+> busy [key=k0] needs-decision: question 0 context context context context context context context context context context context context context context context context context context context conte
+> busy [key=k3] needs-decision: question 3 context context context context context context context context context context context context context context context context context context context conte
+> busy [key=k4] needs-decision: question 4 context context context context context context context context context context context context context context context context context context context conte
+> busy [key=k8] needs-decision: question 8 context context context context context context context context context context context context context context context context context context context conte
+> busy [key=k9] needs-decision: question 9 context context context context context context context context context context context context context context context context context context context conte
+> busy [key=k10] needs-decision: question 10 context context context context context context context context context context context context context context context context context context context con
+> busy [key=k13] needs-decision: question 13 context context context context context context context context context context context context context context context context context context context con
+> busy [key=k14] needs-decision: question 14 context context context context context context context context context context context context context context context context context context context con
+/dev/fd/63 /dev/fd/62 differ: byte 23, line 2
+NOTE: the base backlog drain was killed at the 120 s limit, so the last comparison has no base output. live-drain-100.txt holds the completed backlog comparison.
