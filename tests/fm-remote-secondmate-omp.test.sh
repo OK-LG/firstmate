@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/fm-remote-secondmate-omp.test.sh - an omp remote secondmate passes every
-# gate that decides remote placement and retires cleanly:
+# gate that decides remote placement and retires cleanly, and agy passes the same
+# placement gates:
 #
 #   A) bin/fm-remote-secondmate-control.sh launch accepts omp and drives the
 #      ordinary host-local secondmate spawn onto the Herdr fm-remote session,
@@ -11,10 +12,14 @@
 #      proceeds to the remote transport hop.
 #   D) Host-local retirement succeeds even though the busy records omp arms live
 #      in the route state inside the home that retirement removes.
+#   E) The launch, relaunch, and parent-side spawn gates accept agy, and the
+#      launch pre-trusts the remote home in agy's own store.
+#   F) The same gates still refuse a crewmate-only harness.
 #
 # The Herdr endpoint is the stateful fixture in tests/remote-herdr-fixture.sh
-# and omp is a fake that answers `models --json`, so no vendor tool is needed;
-# tests/fm-omp-harness.test.sh owns the omp launch contract itself.
+# and omp and agy are fakes that answer their model listings, so no vendor tool is
+# needed; tests/fm-omp-harness.test.sh and tests/fm-agy-harness.test.sh own the
+# launch contracts themselves.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -125,5 +130,70 @@ ctl retire "$ID" > "$TMP_ROOT/retire.out" 2>&1
 expect_code 0 "$?" "host-local retirement of an omp mate failed"$'\n'"$(cat "$TMP_ROOT/retire.out")"
 assert_absent "$HOME_DIR" "retirement left the omp mate's home behind"
 pass "D host-local retirement removes an omp mate's home and succeeds"
+
+# --- E) agy through the same gates --------------------------------------------
+
+cat > "$FAKEBIN/agy" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" != models ] || printf 'agy-test-high\tAgy Test (High)\n'
+exit 0
+SH
+chmod +x "$FAKEBIN/agy"
+
+ID=sm-agy
+HOME_DIR="$TMP_ROOT/home-$ID"
+META="$HOME_DIR/state/parent-route/$ID.meta"
+mkdir -p "$HOME_DIR/bin" "$HOME_DIR/data"
+printf '# Firstmate\n' > "$HOME_DIR/AGENTS.md"
+printf '%s\n' "$ID" > "$HOME_DIR/.fm-secondmate-home"
+printf '# Charter\n\nStand by until steering arrives.\n' > "$HOME_DIR/data/charter.md"
+git -C "$HOME_DIR" init -q
+
+ctl launch "$ID" agy agy-test-high high herdr > "$TMP_ROOT/launch-agy.out" 2> "$TMP_ROOT/launch-agy.err"
+expect_code 0 "$?" "host-local remote secondmate launch on agy failed"$'\n'"$(cat "$TMP_ROOT/launch-agy.err")"
+assert_grep 'harness=agy' "$TMP_ROOT/launch-agy.out" "the printed route lost the agy harness"
+assert_grep 'harness=agy' "$META" "endpoint metadata did not record the agy harness"
+assert_grep 'model=agy-test-high' "$META" "endpoint metadata lost the pinned agy model"
+jq -e --arg home "$HOME_DIR" '.trustedWorkspaces | index($home) != null' \
+  "$ACCOUNT_HOME/.gemini/antigravity-cli/settings.json" >/dev/null \
+  || fail "the agy launch did not pre-trust the remote home"
+
+cp "$META" "$TMP_ROOT/meta-before-agy-relaunch"
+sed "s|^worktree=.*|worktree=$TMP_ROOT/not-a-checkout|" "$TMP_ROOT/meta-before-agy-relaunch" > "$META"
+if ctl relaunch "$ID" agy - - > "$TMP_ROOT/relaunch-agy.out" 2>&1; then
+  fail "relaunch with an unaccountable checkout should refuse in the control plane"
+fi
+assert_grep 'refusing to relaunch without a checkout whose unlanded work can be accounted for' \
+  "$TMP_ROOT/relaunch-agy.out" "an agy relaunch did not reach the control plane's own pre-stop checkpoint"
+cp "$TMP_ROOT/meta-before-agy-relaunch" "$META"
+
+cat > "$PARENT/data/secondmates.md" <<EOF
+- $ID - Remote agy mate (host: remote-host; root: $ROOT; home: $HOME_DIR; scope: remote agy verification; projects: none; added 2026-12-27)
+EOF
+parent_spawn() { # <harness>
+  PATH="$FAKEBIN:$BASE_PATH" TMUX='' FM_GATE_REFUSE_BYPASS=1 FM_SPAWN_NO_GUARD=1 \
+    FM_HOME="$PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_STATE_OVERRIDE="$PARENT/state" FM_DATA_OVERRIDE="$PARENT/data" \
+    FM_PROJECTS_OVERRIDE="$PARENT/projects" FM_CONFIG_OVERRIDE="$PARENT/config" \
+    FM_SSH_BIN="$FAKEBIN/fake-ssh" HOME="$TMP_ROOT/parent-user-home" \
+    "$ROOT/bin/fm-spawn.sh" "$ID" --secondmate --harness "$1"
+}
+parent_spawn agy > "$TMP_ROOT/spawn-agy.out" 2>&1 \
+  && fail "the parent-side spawn should surface the unreachable remote transport"
+assert_grep 'readiness could not be confirmed; preserved route' "$TMP_ROOT/spawn-agy.out" \
+  "the agy remote spawn did not pass the harness gate to the transport hop"$'\n'"$(cat "$TMP_ROOT/spawn-agy.out")"
+pass "E the launch, relaunch, and parent-side spawn gates accept agy"
+
+# --- F) a crewmate-only harness stays refused ---------------------------------
+
+cp "$META" "$TMP_ROOT/meta-before-refusal"
+ctl launch "$ID" muse - - herdr > "$TMP_ROOT/refuse.out" 2>&1 && fail "launch accepted a crewmate-only harness"
+assert_grep 'unverified remote secondmate harness: muse' "$TMP_ROOT/refuse.out" "launch did not refuse muse by name"
+ctl relaunch "$ID" muse - - > "$TMP_ROOT/refuse.out" 2>&1 && fail "relaunch accepted a crewmate-only harness"
+assert_grep 'unverified remote secondmate harness: muse' "$TMP_ROOT/refuse.out" "relaunch did not refuse muse by name"
+parent_spawn muse > "$TMP_ROOT/refuse.out" 2>&1 && fail "the parent-side spawn accepted a crewmate-only harness"
+assert_grep 'requires a verified harness adapter' "$TMP_ROOT/refuse.out" "the parent-side spawn did not refuse muse"
+cmp -s "$META" "$TMP_ROOT/meta-before-refusal" || fail "a refused harness changed the endpoint record"
+pass "F a crewmate-only harness stays refused on every gate"
 
 echo "ALL TESTS PASSED"
